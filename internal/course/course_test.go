@@ -395,7 +395,7 @@ func TestFetchText(t *testing.T) {
 		t.Fatalf("got %q %v", got, err)
 	}
 	req := f.reqs[0]
-	if req.Timeout != 10*time.Second || req.Header["Referer"] != "https://course.example/play" {
+	if req.Timeout != 20*time.Second || req.Header["Referer"] != "https://course.example/play" {
 		t.Fatalf("req %#v", req)
 	}
 	for _, drop := range []string{"X-Token", "Origin", "Content-Type"} {
@@ -418,6 +418,34 @@ func TestFetchText(t *testing.T) {
 	_, err = FetchText(f, "https://cdn.example/a.js", "")
 	if err == nil || err.Error() != "课程资源读取失败（HTTP 200），跳过本门课程" {
 		t.Fatalf("blank %v", err)
+	}
+}
+
+type flakyFetch struct {
+	failures int
+	calls    int
+}
+
+func (f *flakyFetch) Get(req Request) (int, []byte, error) {
+	f.calls++
+	if f.calls <= f.failures {
+		return 0, nil, errors.New("connection reset")
+	}
+	return 200, []byte("ok"), nil
+}
+
+func TestFetchTextRetriesTransientError(t *testing.T) {
+	old := fetchRetryDelay
+	fetchRetryDelay = 0
+	defer func() { fetchRetryDelay = old }()
+	f := &flakyFetch{failures: 2}
+	got, err := FetchText(f, "https://cdn.example/a.js", "")
+	if err != nil || got != "ok" || f.calls != 3 {
+		t.Fatalf("got %q %v calls=%d", got, err, f.calls)
+	}
+	f = &flakyFetch{failures: 3}
+	if _, err := FetchText(f, "https://cdn.example/a.js", ""); err == nil || f.calls != 3 {
+		t.Fatalf("err=%v calls=%d", err, f.calls)
 	}
 }
 

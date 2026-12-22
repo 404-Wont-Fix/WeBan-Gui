@@ -28,7 +28,13 @@ func readTextWithRetry(path string) (string, error) {
 	return string(data), err
 }
 
+// answerFileMu 串行化题库文件的读写。多账号并行时一个账号的写入
+// 不能与另一个账号的读取或写入交叉，否则会读到只写了一半的 JSON。
+var answerFileMu sync.RWMutex
+
 func readAnswerFile(path string) ([]byte, error) {
+	answerFileMu.RLock()
+	defer answerFileMu.RUnlock()
 	delays := [...]time.Duration{200 * time.Millisecond, 500 * time.Millisecond}
 	for attempt := 0; ; attempt++ {
 		b, err := os.ReadFile(path)
@@ -43,6 +49,35 @@ func readAnswerFile(path string) ([]byte, error) {
 			return nil, err
 		}
 		time.Sleep(delays[attempt])
+	}
+}
+
+// writeAnswerFile 先写临时文件再改名，避免其他账号或验证码服务读到半截内容。
+func writeAnswerFile(path string, data []byte) error {
+	answerFileMu.Lock()
+	defer answerFileMu.Unlock()
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, ".weban-answers-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }()
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	for attempt := 0; ; attempt++ {
+		if err := os.Rename(tmp, path); err == nil {
+			return nil
+		} else if attempt >= 2 {
+			// Windows 上目标文件可能被子进程短暂占用，退回直接覆盖。
+			return os.WriteFile(path, data, 0o644)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
@@ -128,6 +163,9 @@ func (c *Client) loadAnswers(warn bool) (answerBank, error) {
 		}
 		bank, err := parseAnswers([]byte(assets.Answers))
 		if err == nil {
+			if len(reasons) > 0 {
+				c.log.Warningf("题库文件不可用，已退回内置题库（匹配率可能偏低）：%s", strings.Join(reasons, "；"))
+			}
 			cache.fileData, cache.embedded, cache.bank = nil, assets.Answers, bank
 			cache.synced = false
 			return bank, nil
@@ -303,7 +341,7 @@ func (c *Client) saveAnswers(writePath string, bank normalizedAnswers) error {
 	defer cache.mu.Unlock()
 	// Avoid triggering a server reload when the file already matches.
 	if !sameAnswerFile(writePath, body) {
-		if err := os.WriteFile(writePath, body, 0o644); err != nil {
+		if err := writeAnswerFile(writePath, body); err != nil {
 			c.log.Errorf("题库保存失败（%s）：%s，本次结果未落盘", writePath, err.Error())
 			return nil
 		}
@@ -335,7 +373,7 @@ func (c *Client) writeAnswerBank(text string) {
 		c.log.Errorf("题库写入失败（%s）：%s", paths.AnswerPath, err.Error())
 		return
 	}
-	if err := os.WriteFile(paths.AnswerPath, []byte(text), 0o644); err != nil {
+	if err := writeAnswerFile(paths.AnswerPath, []byte(text)); err != nil {
 		c.log.Errorf("题库写入失败（%s）：%s", paths.AnswerPath, err.Error())
 	}
 }

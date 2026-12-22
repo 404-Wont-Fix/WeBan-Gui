@@ -113,6 +113,7 @@ type call struct {
 	drop           []string
 	timeout        time.Duration
 	retryTransport bool
+	retryLimit     int
 	autoForm       bool
 	logQuery       bool
 	logData        []kv
@@ -238,6 +239,10 @@ func (a *API) roundTrip(c *call) (int, []byte, error) {
 	if timeout <= 0 {
 		timeout = defaultTimeout
 	}
+	limit := transportRetryLimit
+	if c.retryLimit > 0 {
+		limit = c.retryLimit
+	}
 	for attempt := 0; ; attempt++ {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		var rdr io.Reader
@@ -257,8 +262,8 @@ func (a *API) roundTrip(c *call) (int, []byte, error) {
 				resp.Body.Close()
 			}
 			cancel()
-			if c.retryTransport && attempt < transportRetryLimit && retryableTransportError(err) {
-				a.waitTransportRetry(c, err, attempt)
+			if c.retryTransport && attempt < limit && retryableTransportError(err) {
+				a.waitTransportRetry(c, err, attempt, limit)
 				continue
 			}
 			a.logTransport(c.method, c.url, err)
@@ -268,8 +273,8 @@ func (a *API) roundTrip(c *call) (int, []byte, error) {
 		resp.Body.Close()
 		cancel()
 		if readErr != nil {
-			if c.retryTransport && attempt < transportRetryLimit && retryableTransportError(readErr) {
-				a.waitTransportRetry(c, readErr, attempt)
+			if c.retryTransport && attempt < limit && retryableTransportError(readErr) {
+				a.waitTransportRetry(c, readErr, attempt, limit)
 				continue
 			}
 			a.logTransport(c.method, c.url, readErr)
@@ -297,10 +302,10 @@ func retryableTransportError(err error) bool {
 		errors.Is(err, syscall.EPIPE)
 }
 
-func (a *API) waitTransportRetry(c *call, err error, attempt int) {
+func (a *API) waitTransportRetry(c *call, err error, attempt, limit int) {
 	delay := transportRetryDelay * time.Duration(1<<attempt)
 	if a.Log != nil {
-		a.Log.Warningf("%s %s 请求异常，%s 后重试（第 %d/%d 次）：%s", c.method, c.url, delay, attempt+1, transportRetryLimit, err)
+		a.Log.Warningf("%s %s 请求异常，%s 后重试（第 %d/%d 次）：%s", c.method, c.url, delay, attempt+1, limit, err)
 	}
 	if a.sleep != nil {
 		a.sleep(delay)

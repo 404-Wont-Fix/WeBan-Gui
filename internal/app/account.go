@@ -48,6 +48,7 @@ func runParallel(cli config.CLI, accounts []map[string]any, settings, ai map[str
 	for i, cfg := range accounts {
 		wg.Add(1)
 		sem <- struct{}{}
+		label := accountLabel(cfg)
 		go func(i int, cfg map[string]any) {
 			defer wg.Done()
 			defer func() { <-sem }()
@@ -67,6 +68,11 @@ func runParallel(cli config.CLI, accounts []map[string]any, settings, ai map[str
 				badN++
 			}
 			mu.Unlock()
+			result := "失败"
+			if ok {
+				result = "成功"
+			}
+			logx.System().Infof("[账号 %d] %s 执行结束：%s", i+1, label, result)
 		}(i, cfg)
 	}
 	wg.Wait()
@@ -190,6 +196,10 @@ func runClient(log *logx.Logger, ai map[string]any, tenant, username, password, 
 	log.Info("最终同步答案")
 	if err := withAnswerSync(c.SyncAnswers); err != nil {
 		return false, err
+	}
+	if err := c.IncompleteError(); err != nil {
+		log.Error(err.Error())
+		return false, nil
 	}
 	log.Success("执行完成")
 	return true, nil

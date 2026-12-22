@@ -11,6 +11,7 @@ import (
 
 var (
 	mu      sync.Mutex
+	askMu   sync.Mutex
 	active  bool
 	pending []string
 	endsNL            = true
@@ -54,6 +55,9 @@ func WriteConsole(text string) {
 }
 
 func Ask(prompt string) (string, error) {
+	// 多账号并行时会有多个 goroutine 同时提问，串行化避免互相抢输入。
+	askMu.Lock()
+	defer askMu.Unlock()
 	mu.Lock()
 	active = true
 	if prompt != "" {

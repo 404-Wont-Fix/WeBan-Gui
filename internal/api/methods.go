@@ -162,6 +162,8 @@ func (a *API) GetCourseRating(courseID string) (map[string]any, error) {
 		header:         h,
 		drop:           []string{"X-Token"},
 		retryTransport: true,
+		retryLimit:     1,
+		timeout:        12 * time.Second,
 		logData:        data,
 		logDataOn:      true,
 	})

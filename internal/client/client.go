@@ -55,6 +55,8 @@ type Client struct {
 	aiKeyWarned     bool
 	remote          *remoteCaptcha
 	answers         answerCache
+	examSubmitted   int
+	incomplete      []string
 }
 
 type etaCourse struct {

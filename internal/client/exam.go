@@ -47,6 +47,7 @@ func (c *Client) RunExam(examMode string, randomAnswer bool, examQuestionTime st
 	if len(projects) == 0 {
 		c.log.Warning("当前没有进行中的项目可考试。")
 	}
+	planNum, submitted, skipped := 0, 0, 0
 	for _, project := range projects {
 		name := valueString(project["projectName"])
 		startable, notice := projectStartable(project)
@@ -76,10 +77,22 @@ func (c *Client) RunExam(examMode string, randomAnswer bool, examQuestionTime st
 			if !ok {
 				return fmt.Errorf("'dict' object has no attribute 'get'")
 			}
+			planName := name + "/" + valueString(plan["examPlanName"])
+			planNum++
+			before := c.examSubmitted
 			if err := c.oneExam(plan, name, base, upper, randomAnswer, examMode, examSubmitMatchRate, answers); err != nil {
 				return err
 			}
+			if c.examSubmitted > before {
+				submitted++
+				continue
+			}
+			skipped++
+			c.log.Warningf("%s：本次没有交卷（跳过，原因见上方日志），该账号需要单独再跑一次", planName)
 		}
+	}
+	if planNum > 0 {
+		c.log.Infof("考试汇总：计划 %d 个，已交卷 %d 个，未交卷 %d 个", planNum, submitted, skipped)
 	}
 	return nil
 }
@@ -512,6 +525,7 @@ func (c *Client) oneExam(plan map[string]any, projectName string, base, upper in
 		return fmt.Errorf("'score'")
 	}
 	c.log.Successf("试卷提交成功，考试完成，成绩：%s 分", valueString(score))
+	c.examSubmitted++
 	c.updateExamETA(time.Since(planStart).Seconds())
 	return nil
 }

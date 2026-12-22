@@ -64,6 +64,14 @@ func (c *Client) RunProjectCycle(studyTime, studyMode, examMode string, randomAn
 	return nil
 }
 
+// IncompleteError 汇总学习未达标的项目；全部达标时返回 nil。
+func (c *Client) IncompleteError() error {
+	if len(c.incomplete) == 0 {
+		return nil
+	}
+	return fmt.Errorf("学习未达标：%s", strings.Join(c.incomplete, "；"))
+}
+
 func (c *Client) RunStudy(studyTime, studyMode string, onlyProject map[string]any) error {
 	base, upper, err := parseStudyTime(studyTime)
 	if err != nil {
@@ -105,99 +113,131 @@ func (c *Client) RunStudy(studyTime, studyMode string, onlyProject map[string]an
 		}
 		c.log.Infof("开始处理任务：%s", prefix)
 		userProjectID := valueString(task["userProjectId"])
-		if _, err := c.api.InitIndex(userProjectID); err != nil {
-			if isBlocked(err) || !isNet(err) {
-				return err
-			}
-			c.log.Warningf("初始化学习索引失败（网络异常）：%s", err.Error())
+		if err := c.studyProject(task, prefix, userProjectID, answers); err != nil {
+			return err
 		}
-		progress, err := c.getProgress(userProjectID, prefix, true)
+		gaps, err := c.projectGaps(userProjectID, prefix)
 		if err != nil {
 			return err
 		}
-		progressData := map[string]any{}
-		if jsonx.CodeOK(progress, true) {
-			progressData = jsonx.Map(progress["data"])
+		if c.studyForce {
+			gaps = nil
 		}
-		for _, cat := range courseCategories {
-			need := 0
-			if v, ok := progressData[cat.need]; ok && hasValue(v) {
-				need = jsonx.Int(v)
+		for pass := 1; len(gaps) > 0 && pass <= studyRetryPasses; pass++ {
+			c.log.Warningf("%s 学习未达标（%s），开始第 %d/%d 轮补学", prefix, gapsText(gaps), pass, studyRetryPasses)
+			before := gapsFinished(gaps)
+			if err := c.studyProject(task, prefix, userProjectID, answers); err != nil {
+				return err
 			}
-			if need <= 0 {
-				c.log.Infof("%s 无%s需求（%s=%d），跳过该类型", prefix, cat.label, cat.need, need)
-				continue
-			}
-			mode, err := c.projectMode(userProjectID)
+			gaps, err = c.projectGaps(userProjectID, prefix)
 			if err != nil {
 				return err
 			}
-			if mode != 1 {
-				if err := c.studyFlat(task, cat, prefix, answers); err != nil {
-					return err
-				}
+			if len(gaps) > 0 && gapsFinished(gaps) <= before {
+				c.log.Warningf("%s 补学没有进展，停止重试", prefix)
+				break
+			}
+		}
+		if len(gaps) > 0 {
+			c.log.Errorf("%s 学习仍未达标（%s），该账号将记为未完成", prefix, gapsText(gaps))
+			c.incomplete = append(c.incomplete, prefix+"（"+gapsText(gaps)+"）")
+			continue
+		}
+		c.log.Infof("%s 课程处理结束", prefix)
+	}
+	return nil
+}
+
+// studyProject 按项目扫一遍课程并学习未完成的部分。
+func (c *Client) studyProject(task map[string]any, prefix, userProjectID string, answers answerBank) error {
+	if _, err := c.api.InitIndex(userProjectID); err != nil {
+		if isBlocked(err) || !isNet(err) {
+			return err
+		}
+		c.log.Warningf("初始化学习索引失败（网络异常）：%s", err.Error())
+	}
+	progress, err := c.getProgress(userProjectID, prefix, true)
+	if err != nil {
+		return err
+	}
+	progressData := map[string]any{}
+	if jsonx.CodeOK(progress, true) {
+		progressData = jsonx.Map(progress["data"])
+	}
+	for _, cat := range courseCategories {
+		need := 0
+		if v, ok := progressData[cat.need]; ok && hasValue(v) {
+			need = jsonx.Int(v)
+		}
+		if need <= 0 {
+			c.log.Infof("%s 无%s需求（%s=%d），跳过该类型", prefix, cat.label, cat.need, need)
+			continue
+		}
+		mode, err := c.projectMode(userProjectID)
+		if err != nil {
+			return err
+		}
+		if mode != 1 {
+			if err := c.studyFlat(task, cat, prefix, answers); err != nil {
+				return err
+			}
+			continue
+		}
+		categories, err := c.api.ListCategory(userProjectID, cat.chooseType)
+		if err != nil {
+			if isBlocked(err) {
+				return err
+			}
+			if isNet(err) {
+				c.log.Errorf("获取 %s 分类失败（网络异常）：%s", cat.label, err.Error())
 				continue
 			}
-			categories, err := c.api.ListCategory(userProjectID, cat.chooseType)
-			if err != nil {
-				if isBlocked(err) {
-					return err
+			return err
+		}
+		if !jsonx.CodeOK(categories, true) {
+			c.log.Errorf("获取 %s 分类失败：%s", cat.label, dump(categories))
+			continue
+		}
+		rows, err := listOf(categories, "data")
+		if err != nil {
+			return err
+		}
+		for _, raw := range rows {
+			category, ok := raw.(map[string]any)
+			if !ok {
+				return fmt.Errorf("'dict' object has no attribute 'get'")
+			}
+			categoryPrefix := fmt.Sprintf("%s %s/%s", cat.label, prefix, valueString(category["categoryName"]))
+			if !c.studyForce {
+				fin, fok := asFloat(category["finishedNum"])
+				tot, tok := asFloat(category["totalNum"])
+				if !fok || !tok {
+					return fmt.Errorf("'>=' not supported between instances of '%T' and '%T'", category["finishedNum"], category["totalNum"])
 				}
-				if isNet(err) {
-					c.log.Errorf("获取 %s 分类失败（网络异常）：%s", cat.label, err.Error())
+				if fin >= tot {
 					continue
 				}
-				return err
 			}
-			if !jsonx.CodeOK(categories, true) {
-				c.log.Errorf("获取 %s 分类失败：%s", cat.label, dump(categories))
-				continue
-			}
-			rows, err := listOf(categories, "data")
+			courses, err := c.api.ListCourse(userProjectID, valueString(category["categoryCode"]), cat.chooseType)
 			if err != nil {
 				return err
 			}
-			for _, raw := range rows {
-				category, ok := raw.(map[string]any)
+			courseRows, err := listOf(courses, "data")
+			if err != nil {
+				return err
+			}
+			for _, crow := range courseRows {
+				courseItem, ok := crow.(map[string]any)
 				if !ok {
 					return fmt.Errorf("'dict' object has no attribute 'get'")
 				}
-				categoryPrefix := fmt.Sprintf("%s %s/%s", cat.label, prefix, valueString(category["categoryName"]))
-				if !c.studyForce {
-					fin, fok := asFloat(category["finishedNum"])
-					tot, tok := asFloat(category["totalNum"])
-					if !fok || !tok {
-						return fmt.Errorf("'>=' not supported between instances of '%T' and '%T'", category["finishedNum"], category["totalNum"])
-					}
-					if fin >= tot {
-						continue
-					}
+				if !c.studyForce && jsonx.Int(getOr(courseItem, "finished", 0)) == 1 {
+					continue
 				}
-				courses, err := c.api.ListCourse(userProjectID, valueString(category["categoryCode"]), cat.chooseType)
-				if err != nil {
+				if err := c.learnCourse(courseItem, task, categoryPrefix, prefix, answers); err != nil {
 					return err
-				}
-				courseRows, err := listOf(courses, "data")
-				if err != nil {
-					return err
-				}
-				for _, crow := range courseRows {
-					courseItem, ok := crow.(map[string]any)
-					if !ok {
-						return fmt.Errorf("'dict' object has no attribute 'get'")
-					}
-					if !c.studyForce && jsonx.Int(getOr(courseItem, "finished", 0)) == 1 {
-						continue
-					}
-					if err := c.learnCourse(courseItem, task, categoryPrefix, prefix, answers); err != nil {
-						return err
-					}
 				}
 			}
-		}
-		c.log.Infof("%s 课程处理结束", prefix)
-		if err := c.checkProjectCourseDone(task, prefix); err != nil {
-			return err
 		}
 	}
 	return nil
@@ -257,33 +297,58 @@ func (c *Client) projectMode(userProjectID string) (int, error) {
 	return mode, nil
 }
 
-func (c *Client) checkProjectCourseDone(task map[string]any, prefix string) error {
-	progress, err := c.getProgress(valueString(task["userProjectId"]), prefix, false)
+// studyRetryPasses 是学习未达标时额外补学的最大轮数。
+const studyRetryPasses = 3
+
+type progressGap struct {
+	label      string
+	need, done int
+}
+
+// projectGaps 返回各类型课程尚未达到需求数的缺口，网络异常时返回空表示无法判断。
+func (c *Client) projectGaps(userProjectID, prefix string) ([]progressGap, error) {
+	progress, err := c.getProgress(userProjectID, prefix, false)
 	if err != nil {
 		if isBlocked(err) || !isNet(err) {
-			return err
+			return nil, err
 		}
 		c.log.Debugf("校验学习完成进度失败（网络异常）：%s", err.Error())
-		return nil
+		return nil, nil
 	}
 	if !jsonx.CodeOK(progress, true) {
-		return nil
+		return nil, nil
 	}
 	data := jsonx.Map(progress["data"])
+	var gaps []progressGap
 	for _, cat := range courseCategories {
-		need := 0
+		need, finished := 0, 0
 		if v, ok := data[cat.need]; ok && hasValue(v) {
 			need = jsonx.Int(v)
 		}
-		finished := 0
 		if v, ok := data[cat.done]; ok && hasValue(v) {
 			finished = jsonx.Int(v)
 		}
 		if need > 0 && finished < need {
-			c.log.Warningf("%s %s完成 %d/%d，未达到需求数，请检查是否漏学", prefix, cat.label, finished, need)
+			gaps = append(gaps, progressGap{label: cat.label, need: need, done: finished})
 		}
 	}
-	return nil
+	return gaps, nil
+}
+
+func gapsText(gaps []progressGap) string {
+	parts := make([]string, 0, len(gaps))
+	for _, gap := range gaps {
+		parts = append(parts, fmt.Sprintf("%s %d/%d", gap.label, gap.done, gap.need))
+	}
+	return strings.Join(parts, "，")
+}
+
+func gapsFinished(gaps []progressGap) int {
+	total := 0
+	for _, gap := range gaps {
+		total += gap.done
+	}
+	return total
 }
 
 func (c *Client) learnCourse(courseItem, task map[string]any, categoryPrefix, projectPrefix string, answers answerBank) error {
@@ -708,13 +773,15 @@ func (c *Client) studyOneCourse(courseItem, task map[string]any, categoryPrefix,
 				return c.api.GetCourseRating(valueString(courseItem["resourceId"]))
 			}},
 		}
+		// 完课已经成功，评价页只是补读；失败只提示，不推翻完课结果。
 		for _, load := range loads {
 			resp, err := load.fn()
 			if err != nil {
-				return false, err
+				c.log.Warningf("%s：完课评价页%s读取失败，不影响完课结果（%s）", coursePrefix, load.label, err.Error())
+				continue
 			}
 			if !jsonx.CodeOK(resp, true) {
-				return false, fmt.Errorf("完课评价页%s读取失败，跳过本门课程", load.label)
+				c.log.Warningf("%s：完课评价页%s返回异常，不影响完课结果：%s", coursePrefix, load.label, dump(resp))
 			}
 		}
 	}
