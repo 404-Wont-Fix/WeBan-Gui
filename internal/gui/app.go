@@ -21,6 +21,10 @@ func Run(cli config.CLI) error {
 	if err := app.Prepare(cli); err != nil {
 		return fmt.Errorf("初始化数据目录失败: %w", err)
 	}
+	// 首启释放配置文件，用户打开界面就能直接编辑，而不是等第一次运行后才生成。
+	if _, err := app.EnsureData(); err != nil {
+		return fmt.Errorf("初始化配置文件失败: %w", err)
+	}
 	svc := NewService(cli)
 	app := application.New(application.Options{
 		Name:        "WeBan",

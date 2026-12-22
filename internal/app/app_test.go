@@ -138,6 +138,51 @@ func TestPrepareCaptchaRejectsOccupiedService(t *testing.T) {
 	}
 }
 
+func TestEnsureDataReleasesTemplate(t *testing.T) {
+	dir := t.TempDir()
+	oldPath, oldCandidates := paths.ConfigPath, paths.ConfigExampleCandidates
+	oldLogs, oldAnswer := paths.LogsDir, paths.AnswerDir
+	oldTemplate := assets.ConfigExample
+	t.Cleanup(func() {
+		paths.ConfigPath, paths.ConfigExampleCandidates = oldPath, oldCandidates
+		paths.LogsDir, paths.AnswerDir = oldLogs, oldAnswer
+		assets.ConfigExample = oldTemplate
+	})
+	paths.ConfigPath = filepath.Join(dir, "config.toml")
+	paths.ConfigExampleCandidates = nil
+	paths.LogsDir = filepath.Join(dir, "logs")
+	paths.AnswerDir = filepath.Join(dir, "answer")
+	assets.ConfigExample = "[settings]\nstudy_mode = \"force\"\n"
+
+	got, err := EnsureData()
+	if err != nil {
+		t.Fatalf("EnsureData: %v", err)
+	}
+	if got != paths.ConfigPath {
+		t.Fatalf("path = %q, want %q", got, paths.ConfigPath)
+	}
+	data, err := os.ReadFile(got)
+	if err != nil || !strings.Contains(string(data), `study_mode = "force"`) {
+		t.Fatalf("released config = %q, err = %v", string(data), err)
+	}
+	for _, d := range []string{paths.LogsDir, paths.AnswerDir} {
+		if info, err := os.Stat(d); err != nil || !info.IsDir() {
+			t.Fatalf("目录未创建：%s (err=%v)", d, err)
+		}
+	}
+
+	if err := os.WriteFile(paths.ConfigPath, []byte("# 用户改动\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnsureData(); err != nil {
+		t.Fatalf("second EnsureData: %v", err)
+	}
+	data, _ = os.ReadFile(paths.ConfigPath)
+	if !strings.Contains(string(data), "用户改动") {
+		t.Fatalf("EnsureData 覆盖了用户配置：%q", string(data))
+	}
+}
+
 func TestBundledTemplateOffline(t *testing.T) {
 	root := filepath.Join("..", "..", "build", "repair-checks", "tmp")
 	if err := os.MkdirAll(root, 0o755); err != nil {

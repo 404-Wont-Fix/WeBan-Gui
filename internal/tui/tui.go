@@ -936,6 +936,11 @@ func Run(cli config.CLI) int {
 		fmt.Println("初始化数据目录失败：", err)
 		return 1
 	}
+	// 首启释放配置文件，用户在按 enter 之前就能编辑。
+	if _, err := app.EnsureData(); err != nil {
+		fmt.Println("初始化配置文件失败：", err)
+		return 1
+	}
 	rt := newRuntime(cli)
 	m := newModel(rt)
 	m.preloadAccounts()

@@ -105,6 +105,46 @@ func Prepare(cli config.CLI) error {
 	return prepare(cli)
 }
 
+// EnsureData 为 GUI / TUI 准备可编辑的数据目录：首次运行时释放内置配置模板，
+// 并提前创建日志、题库目录，保证用户在点「开始」之前就能修改配置、查看日志。
+func EnsureData() (string, error) {
+	if paths.ConfigPath == "" {
+		return "", errors.New("数据目录尚未初始化")
+	}
+	for _, dir := range []string{paths.LogsDir, paths.AnswerDir} {
+		if dir == "" {
+			continue
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return paths.ConfigPath, err
+		}
+	}
+	if _, err := os.Stat(paths.ConfigPath); err == nil {
+		return paths.ConfigPath, nil
+	} else if !os.IsNotExist(err) {
+		return paths.ConfigPath, err
+	}
+	text := templateText()
+	if text == "" {
+		return paths.ConfigPath, errors.New("内置配置模板缺失")
+	}
+	if err := os.MkdirAll(filepath.Dir(paths.ConfigPath), 0o755); err != nil {
+		return paths.ConfigPath, err
+	}
+	if err := os.WriteFile(paths.ConfigPath, []byte(text), 0o644); err != nil {
+		return paths.ConfigPath, err
+	}
+	return paths.ConfigPath, nil
+}
+
+// templateText 依次从程序目录模板、内置模板取一份配置样例。
+func templateText() string {
+	if text := paths.ReadFirstExisting(paths.ConfigExampleCandidates); text != "" {
+		return text
+	}
+	return assets.ConfigExample
+}
+
 // prepare 初始化数据目录与配置路径。
 func prepare(cli config.CLI) error {
 	applyDataDir(cli)
@@ -292,10 +332,7 @@ func loadAll(log *logx.Logger, nonInteractive bool, ver string) (config.File, er
 			log.Infof("未找到配置文件（%s），接下来按提示输入学校、学号、密码即可", paths.ConfigPath)
 			return emptyFile(), nil
 		}
-		text := paths.ReadFirstExisting(paths.ConfigExampleCandidates)
-		if text == "" {
-			text = assets.ConfigExample
-		}
+		text := templateText()
 		if text != "" {
 			if err := os.MkdirAll(filepath.Dir(paths.ConfigPath), 0o755); err != nil {
 				return config.File{}, err

@@ -2,6 +2,7 @@
 # 构建带图形界面的 macOS / Linux 可执行文件。
 # macOS 需要 cgo + Xcode；Linux 图形界面不在本期范围内（仅构建 CLI）。
 # 用法: ./scripts/build-gui.sh [版本号]
+#   PACK=1 时额外用 UPX 压缩 Linux CLI 产物（macOS 保持原样，避免破坏签名）。
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -56,6 +57,9 @@ PLIST
     arch="$(uname -m)"
     [ "$arch" = "x86_64" ] && arch="amd64" || arch="arm64"
     CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags" -o "$outdir/WeBan-gui-linux-$arch" .
+    if [ "${PACK:-0}" = "1" ] && command -v upx >/dev/null 2>&1; then
+      upx --best --lzma "$outdir/WeBan-gui-linux-$arch" >/dev/null
+    fi
     echo "完成：$outdir/WeBan-gui-linux-$arch"
     ;;
 esac
