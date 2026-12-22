@@ -1,4 +1,12 @@
-// Package tui 提供 Bubble Tea 全屏终端界面。
+// 交互约定（所有界面共用一套语义，避免歧义）：
+//
+//	enter   确认 / 主界面开始或停止任务
+//	esc     返回上一级；在主界面就是退出应用（有任务时先请求停止）
+//	ctrl+c  强制退出，任何输入状态下都立即生效，不等待收尾
+//	/       在主界面打开日志过滤
+//	↑↓ j k  滚动日志；PgUp/PgDn 翻页；g/G 跳到首尾
+//
+// 字母键（包括 q）在输入框里一律作为普通字符输入，不做退出快捷键。
 package tui
 
 import (
@@ -8,40 +16,57 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
-	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/hangone/WeBan/internal/app"
 	"github.com/hangone/WeBan/internal/config"
 	"github.com/hangone/WeBan/internal/logx"
+	"github.com/hangone/WeBan/internal/paths"
 	"github.com/hangone/WeBan/internal/version"
 )
 
-const maxLogLines = 2000
+const (
+	maxLogLines = 2000
+	headerH     = 3
+	gapW        = 1
+	sideMinW    = 30
+	sideMaxW    = 42
+)
 
 var (
-	styleAccent = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#007AFF", Dark: "#0A84FF"})
-	styleOK     = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#248A3D", Dark: "#30D158"})
-	styleWarn   = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#B25000", Dark: "#FFD60A"})
-	styleErr    = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#D70015", Dark: "#FF453A"})
-	styleMuted  = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#6E6E73", Dark: "#98989D"})
-	styleTitle  = lipgloss.NewStyle().Bold(true)
-	styleCard   = lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.AdaptiveColor{Light: "#D2D2D7", Dark: "#3A3A3C"}).
-			Padding(0, 1)
+	colAccent = lipgloss.AdaptiveColor{Light: "#2F5AF3", Dark: "#7AA2F7"}
+	colOK     = lipgloss.AdaptiveColor{Light: "#1F8A4C", Dark: "#9ECE6A"}
+	colWarn   = lipgloss.AdaptiveColor{Light: "#B25E00", Dark: "#E0AF68"}
+	colErr    = lipgloss.AdaptiveColor{Light: "#C81E3C", Dark: "#F7768E"}
+	colMuted  = lipgloss.AdaptiveColor{Light: "#8A8F98", Dark: "#565F89"}
+	colText   = lipgloss.AdaptiveColor{Light: "#22252B", Dark: "#C0CAF5"}
+	colBorder = lipgloss.AdaptiveColor{Light: "#D3D6DC", Dark: "#2F3549"}
+
+	stBorder = lipgloss.NewStyle().Foreground(colBorder)
+	stAccent = lipgloss.NewStyle().Foreground(colAccent)
+	stOK     = lipgloss.NewStyle().Foreground(colOK)
+	stWarn   = lipgloss.NewStyle().Foreground(colWarn)
+	stErr    = lipgloss.NewStyle().Foreground(colErr)
+	stMuted  = lipgloss.NewStyle().Foreground(colMuted)
+	stText   = lipgloss.NewStyle().Foreground(colText)
+	stBrand  = lipgloss.NewStyle().Bold(true).Foreground(colAccent)
+	stTitle  = lipgloss.NewStyle().Foreground(colMuted).Bold(true)
+	stKey    = lipgloss.NewStyle().Foreground(colAccent).Bold(true)
+	stLabel  = lipgloss.NewStyle().Foreground(colText).Bold(true)
 )
 
 // 消息类型
 type (
-	accountMsg app.AccountStatus
+	accountMsg  app.AccountStatus
 	progressMsg app.Progress
-	summaryMsg app.RunSummary
-	logMsg     logx.Entry
-	runDoneMsg error
-	promptMsg  struct {
+	summaryMsg  app.RunSummary
+	logMsg      logx.Entry
+	runDoneMsg  struct{ err error }
+	promptMsg   struct {
 		req promptRequest
 	}
 )
@@ -68,9 +93,9 @@ func newRuntime(cli config.CLI) *Runtime {
 }
 
 // Reporter 实现
-func (r *Runtime) Account(s app.AccountStatus)  { r.send(accountMsg(s)) }
-func (r *Runtime) Project(p app.Progress)       { r.send(progressMsg(p)) }
-func (r *Runtime) Summary(s app.RunSummary)     { r.send(summaryMsg(s)) }
+func (r *Runtime) Account(s app.AccountStatus) { r.send(accountMsg(s)) }
+func (r *Runtime) Project(p app.Progress)      { r.send(progressMsg(p)) }
+func (r *Runtime) Summary(s app.RunSummary)    { r.send(summaryMsg(s)) }
 
 func (r *Runtime) send(msg tea.Msg) {
 	if r.program == nil {
@@ -101,15 +126,15 @@ func (r *Runtime) start() {
 	opts := app.RunOptions{CLI: r.cli, AllowPrompts: true, Prompter: r, Reporter: r}
 	if err := r.session.Start(opts); err != nil {
 		remove()
-		r.send(runDoneMsg(err))
+		r.send(runDoneMsg{err: err})
 		return
 	}
 	go func() {
 		for r.session.Running() {
-			time.Sleep(200 * time.Millisecond)
+			time.Sleep(150 * time.Millisecond)
 		}
 		remove()
-		r.send(runDoneMsg(r.session.Err()))
+		r.send(runDoneMsg{err: r.session.Err()})
 	}()
 }
 
@@ -121,35 +146,48 @@ type accountRow struct {
 	need   int
 }
 
+type logLine struct {
+	time    string
+	level   string
+	account string
+	message string
+}
+
 type model struct {
 	rt       *Runtime
 	width    int
 	height   int
-	logs     []string
-	viewport viewport.Model
+	accounts map[string]*accountRow
+	order    []string
+	logs     []logLine
+	offset   int
 	input    textinput.Model
 	pending  *promptRequest
 	filter   string
 	filterOn bool
-	accounts map[string]*accountRow
-	order    []string
 	summary  string
 	running  bool
+	stopping bool
 	done     bool
 	errText  string
+	spin     spinner.Model
+	// forceQuit 表示用户按了 ctrl+c，退出时不再等待任务收尾。
+	forceQuit bool
 }
 
 func newModel(rt *Runtime) *model {
-	vp := viewport.New(0, 0)
 	ti := textinput.New()
 	ti.Placeholder = "输入答案后回车"
 	ti.CharLimit = 512
+	ti.Prompt = "› "
+	sp := spinner.New()
+	sp.Spinner = spinner.MiniDot
+	sp.Style = stOK
 	return &model{
 		rt:       rt,
-		viewport: vp,
 		input:    ti,
 		accounts: map[string]*accountRow{},
-		running:  true,
+		spin:     sp,
 	}
 }
 
@@ -164,7 +202,7 @@ func waitPrompt(ch <-chan promptRequest) tea.Cmd {
 }
 
 func (m *model) Init() tea.Cmd {
-	return waitPrompt(m.rt.promptCh)
+	return tea.Batch(waitPrompt(m.rt.promptCh), m.spin.Tick)
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -173,6 +211,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.resize()
 		return m, nil
+
+	case spinner.TickMsg:
+		var cmd tea.Cmd
+		m.spin, cmd = m.spin.Update(msg)
+		return m, cmd
 
 	case accountMsg:
 		s := app.AccountStatus(msg)
@@ -194,23 +237,30 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case logMsg:
 		e := logx.Entry(msg)
-		line := m.formatLog(e)
-		m.logs = append(m.logs, line)
+		m.logs = append(m.logs, logLine{
+			time:    e.Time.Format("15:04:05"),
+			level:   e.Level,
+			account: e.Account,
+			message: e.Message,
+		})
 		if len(m.logs) > maxLogLines {
 			m.logs = m.logs[len(m.logs)-maxLogLines:]
 		}
-		m.viewport.SetContent(m.filteredLogs())
-		if !m.viewport.AtBottom() {
-			return m, nil
-		}
-		m.viewport.GotoBottom()
 		return m, nil
 
 	case runDoneMsg:
 		m.running = false
+		m.stopping = false
 		m.done = true
-		if err := error(msg); err != nil {
-			m.errText = err.Error()
+		err := msg.err
+		if err != nil {
+			if strings.Contains(err.Error(), "context canceled") {
+				m.errText = ""
+			} else {
+				m.errText = err.Error()
+			}
+		} else {
+			m.errText = ""
 		}
 		return m, nil
 
@@ -222,6 +272,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, textinput.Blink
 
 	case tea.KeyMsg:
+		// ctrl+c 是强制退出：任何输入状态下都立即生效。
+		if msg.String() == "ctrl+c" {
+			m.forceQuit = true
+			m.rt.session.Cancel()
+			return m, tea.Quit
+		}
 		return m.handleKey(msg)
 	}
 	return m, nil
@@ -240,6 +296,7 @@ func (m *model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.pending.reply <- ""
 			m.pending = nil
 			m.input.Blur()
+			m.input.Placeholder = "输入答案后回车"
 			return m, waitPrompt(m.rt.promptCh)
 		}
 		var cmd tea.Cmd
@@ -251,76 +308,164 @@ func (m *model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		switch msg.String() {
 		case "enter":
 			m.filterOn = false
-			m.viewport.SetContent(m.filteredLogs())
-			m.viewport.GotoBottom()
+			m.input.Blur()
+			m.input.Placeholder = "输入答案后回车"
+			m.offset = 0
 			return m, nil
 		case "esc":
 			m.filterOn = false
 			m.filter = ""
 			m.input.Blur()
-			m.viewport.SetContent(m.filteredLogs())
+			m.input.Placeholder = "输入答案后回车"
+			m.offset = 0
 			return m, nil
 		}
 		var cmd tea.Cmd
 		m.input, cmd = m.input.Update(msg)
-		m.filter = m.input.Value()
-		m.viewport.SetContent(m.filteredLogs())
+		m.filter = strings.TrimSpace(m.input.Value())
+		m.offset = 0
 		return m, cmd
 	}
 
+	_, logH := m.logViewport()
 	switch msg.String() {
-	case "q", "ctrl+c", "esc":
-		m.rt.session.Stop(3 * time.Second)
-		return m, tea.Quit
-	case "enter", " ":
+	case "enter":
 		if m.running {
-			m.rt.session.Stop(3 * time.Second)
-			m.running = false
-			m.done = true
-			m.errText = "已手动停止"
+			if !m.stopping {
+				m.stopping = true
+				m.rt.session.Cancel()
+			}
 			return m, nil
 		}
 		m.errText = ""
 		m.summary = ""
 		m.done = false
 		m.running = true
+		m.stopping = false
+		m.offset = 0
+		m.logs = nil
 		go m.rt.start()
 		return m, nil
 	case "/":
 		m.filterOn = true
 		m.input.Reset()
+		m.input.Placeholder = "输入关键字过滤日志"
 		m.input.Focus()
 		return m, textinput.Blink
 	case "up", "k":
-		m.viewport.LineUp(1)
+		m.scrollBy(1)
 	case "down", "j":
-		m.viewport.LineDown(1)
+		m.scrollBy(-1)
 	case "pgup":
-		m.viewport.ViewUp()
+		m.scrollBy(logH)
 	case "pgdown":
-		m.viewport.ViewDown()
+		m.scrollBy(-logH)
 	case "g":
-		m.viewport.GotoTop()
+		m.scrollToTop()
 	case "G":
-		m.viewport.GotoBottom()
+		m.offset = 0
+	case "esc":
+		// 主界面按 esc = 退出应用；任务在跑时先请求停止，让流程体面收尾。
+		if m.running {
+			m.stopping = true
+			m.rt.session.Cancel()
+		}
+		return m, tea.Quit
 	}
 	return m, nil
+}
+
+func (m *model) scrollBy(delta int) {
+	m.offset += delta
+	m.clampScroll()
+}
+
+func (m *model) scrollToTop() {
+	_, logH := m.logViewport()
+	m.offset = len(m.filteredLogs()) - logH
+	m.clampScroll()
+}
+
+func (m *model) clampScroll() {
+	_, logH := m.logViewport()
+	maxOffset := len(m.filteredLogs()) - logH
+	if maxOffset < 0 {
+		maxOffset = 0
+	}
+	if m.offset > maxOffset {
+		m.offset = maxOffset
+	}
+	if m.offset < 0 {
+		m.offset = 0
+	}
 }
 
 func (m *model) resize() {
 	if m.height <= 0 || m.width <= 0 {
 		return
 	}
-	headerH := 1 + len(m.order) + 3
-	footerH := 4
-	h := m.height - headerH - footerH
+	m.input.Width = max(m.width-8, 12)
+	m.clampScroll()
+}
+
+// logViewport 返回日志面板的外框尺寸（含边框）。
+func (m *model) logViewport() (width, height int) {
+	if m.width == 0 || m.height == 0 {
+		return 0, 0
+	}
+	footer := m.footerHeight()
+	body := m.height - headerH - footer
+	if body < 5 {
+		body = 5
+	}
+	if m.width >= 88 {
+		side := m.sideWidth()
+		return m.width - side - gapW, body
+	}
+	return m.width, body - m.sideHeight()
+}
+
+func (m *model) footerHeight() int {
+	if m.pending != nil {
+		return 5
+	}
+	if m.filterOn {
+		return 2
+	}
+	return 1
+}
+
+func (m *model) sideWidth() int {
+	w := m.width / 3
+	if w < sideMinW {
+		w = sideMinW
+	}
+	if w > sideMaxW {
+		w = sideMaxW
+	}
+	if w > m.width/2 {
+		w = m.width / 2
+	}
+	return w
+}
+
+func (m *model) sideHeight() int {
+	n := len(m.order)
+	h := 3 + n
 	if h < 3 {
 		h = 3
 	}
-	// 卡片自身还有 2 行边框和左右各 1 字符内边距，宽度要扣掉。
-	m.viewport.Width = max(m.width-6, 20)
-	m.viewport.Height = h
-	m.viewport.SetContent(m.filteredLogs())
+	if h > 7 {
+		h = 7
+	}
+	body := m.height - headerH - m.footerHeight()
+	if h > body-5 {
+		h = body - 5
+	}
+	if h < 3 {
+		h = 3
+	}
+	return h
 }
 
 func (m *model) row(name string) *accountRow {
@@ -334,127 +479,448 @@ func (m *model) row(name string) *accountRow {
 	return r
 }
 
-func (m *model) formatLog(e logx.Entry) string {
-	ts := e.Time.Format("15:04:05")
-	level := e.Level
-	var style lipgloss.Style
-	switch level {
-	case "ERROR":
-		style = styleErr
-	case "WARNING":
-		style = styleWarn
-	case "SUCCESS":
-		style = styleOK
-	case "DEBUG":
-		style = styleMuted
-	default:
-		style = lipgloss.NewStyle()
+// preloadAccounts 在还没开始运行时先把配置文件里的账号列出来，
+// 让用户在按 enter 之前就能看到这次要跑哪些账号。
+func (m *model) preloadAccounts() {
+	if paths.ConfigPath == "" {
+		return
 	}
-	text := fmt.Sprintf("%s %s %s", styleMuted.Render(ts), style.Render(fmt.Sprintf("%-7s", level)), e.Message)
-	if e.Account != "" && e.Account != "系统" {
-		text = fmt.Sprintf("%s %s %s %s", styleMuted.Render(ts), styleAccent.Render(e.Account),
-			style.Render(fmt.Sprintf("%-7s", level)), e.Message)
+	file, err := config.Load(paths.ConfigPath)
+	if err != nil {
+		return
 	}
-	return text
+	for _, acc := range file.Account {
+		name := config.AsText(acc["username"])
+		if name == "" {
+			name = config.AsText(acc["user_id"])
+		}
+		if name == "" {
+			continue
+		}
+		row := m.row(name)
+		row.state = app.StateQueued
+		if row.detail == "" {
+			row.detail = "等待开始"
+		}
+	}
 }
 
-func (m *model) filteredLogs() string {
+func (m *model) filteredLogs() []logLine {
 	if m.filter == "" {
-		return strings.Join(m.logs, "\n")
+		return m.logs
 	}
 	needle := strings.ToLower(m.filter)
-	out := make([]string, 0, len(m.logs))
+	out := make([]logLine, 0, len(m.logs))
 	for _, line := range m.logs {
-		if strings.Contains(strings.ToLower(line), needle) {
+		if strings.Contains(strings.ToLower(line.account+" "+line.message), needle) {
 			out = append(out, line)
 		}
 	}
-	return strings.Join(out, "\n")
+	return out
 }
 
 func (m *model) View() string {
-	if m.width == 0 {
+	if m.width == 0 || m.height == 0 {
 		return "正在启动…"
 	}
-	var b strings.Builder
-
-	status := styleOK.Render("● 运行中")
-	if !m.running {
-		status = styleMuted.Render("○ 空闲")
-		if m.errText != "" {
-			status = styleErr.Render("● 失败")
-		}
+	body := m.renderBody()
+	lines := make([]string, 0, m.height)
+	lines = append(lines, m.renderHeader()...)
+	lines = append(lines, body...)
+	lines = append(lines, m.renderFooter()...)
+	if len(lines) > m.height {
+		lines = lines[:m.height]
 	}
-	b.WriteString(styleTitle.Render(fmt.Sprintf(" WeBan %s  ", version.String())) + status)
-	if m.summary != "" && m.errText == "" {
-		b.WriteString("  " + styleMuted.Render(m.summary))
+	for i, line := range lines {
+		lines[i] = clip(line, m.width)
 	}
-	b.WriteString("\n")
-
-	header := styleMuted.Render(fmt.Sprintf("  %-18s %-8s %-12s %s", "账号", "状态", "进度", "说明"))
-	b.WriteString(header + "\n")
-	if len(m.order) == 0 {
-		b.WriteString(styleMuted.Render("  等待账号载入…") + "\n")
+	for len(lines) < m.height {
+		lines = append(lines, "")
 	}
-	for _, name := range m.order {
-		r := m.accounts[name]
-		stateStyle := styleMuted
-		switch r.state {
-		case app.StateDone:
-			stateStyle = styleOK
-		case app.StateFailed:
-			stateStyle = styleErr
-		case app.StateStopped:
-			stateStyle = styleWarn
-		case app.StateStudy, app.StateExam, app.StateLogin:
-			stateStyle = styleAccent
-		}
-		progress := "-"
-		if r.need > 0 {
-			progress = fmt.Sprintf("%d/%d", r.done, r.need)
-		}
-		b.WriteString(fmt.Sprintf("  %-18s %s %-12s %s\n",
-			truncate(name, 18),
-			stateStyle.Render(fmt.Sprintf("%-8s", r.state)),
-			progress,
-			styleMuted.Render(truncate(r.detail, 40))))
-	}
-
-	card := styleCard.Width(max(m.width-6, 20)).Render(m.viewport.View())
-	b.WriteString(card + "\n")
-
-	if m.pending != nil {
-		b.WriteString(styleAccent.Render("? " + m.pending.message) + "\n")
-		b.WriteString(m.input.View() + "\n")
-		b.WriteString(styleMuted.Render("  Enter 提交 · Esc 跳过"))
-		return b.String()
-	}
-	if m.filterOn {
-		b.WriteString(styleAccent.Render("/ 过滤: ") + m.input.View() + "\n")
-		return b.String()
-	}
-	help := " Enter 开始/停止 · q 退出 · / 过滤 · ↑↓ 滚动 · g/G 首尾"
-	if !m.running {
-		help = " Enter 重新开始 · q 退出 · ↑↓ 滚动"
-	}
-	if m.errText != "" {
-		b.WriteString(styleErr.Render("  " + truncate(m.errText, max(m.width-4, 20))) + "\n")
-	} else {
-		b.WriteString(styleMuted.Render("  "+m.summary) + "\n")
-	}
-	b.WriteString(styleMuted.Render(help))
-	return b.String()
+	return strings.Join(lines, "\n")
 }
 
-func truncate(s string, n int) string {
-	if n <= 0 {
+func (m *model) renderHeader() []string {
+	right := m.statusText()
+	if m.summary != "" {
+		right += "   " + stMuted.Render(m.summary)
+	}
+	if m.done && m.errText != "" {
+		right = stErr.Render("● 失败")
+	}
+	inner := m.width - 4
+	if inner < 10 {
+		return panelLines("", []string{clip(stBrand.Render("WeBan"), max(m.width-2, 1))}, m.width, headerH, stTitle)
+	}
+	left := stBrand.Render("◆ WeBan") + " " + stMuted.Render(version.String())
+	avail := inner - lipgloss.Width(left) - 1
+	if lipgloss.Width(right) > avail {
+		right = clip(right, avail)
+	}
+	gap := inner - lipgloss.Width(left) - lipgloss.Width(right)
+	if gap < 1 {
+		gap = 1
+	}
+	line := left + strings.Repeat(" ", gap) + right
+	return panelLines("", []string{line}, m.width, headerH, stTitle)
+}
+
+func (m *model) statusText() string {
+	switch {
+	case m.running && m.stopping:
+		return stWarn.Render("●") + " " + stWarn.Render("停止中")
+	case m.running:
+		return m.spin.View() + " " + stOK.Render("运行中")
+	case m.errText != "":
+		return stErr.Render("●") + " " + stErr.Render("失败")
+	default:
+		return stMuted.Render("○") + " " + stMuted.Render("空闲")
+	}
+}
+
+func (m *model) renderBody() []string {
+	footer := m.footerHeight()
+	bodyH := m.height - headerH - footer
+	if bodyH < 5 {
+		bodyH = 5
+	}
+	if m.width >= 88 {
+		side := m.sideWidth()
+		left := m.renderAccounts(side, bodyH)
+		right := m.renderLogs(m.width-side-gapW, bodyH)
+		return joinColumns(left, right, gapW, bodyH)
+	}
+	side := m.renderAccountsCompact(m.width, m.sideHeight())
+	logs := m.renderLogs(m.width, bodyH-m.sideHeight())
+	out := make([]string, 0, bodyH)
+	out = append(out, side...)
+	out = append(out, logs...)
+	return out
+}
+
+func (m *model) renderAccounts(w, h int) []string {
+	titleStyle := stLabel
+	title := fmt.Sprintf("账号 · %d", len(m.order))
+	lines := make([]string, 0, h)
+	inner := w - 4
+	rowLines := make([]string, 0, len(m.order)*2+1)
+	if len(m.order) == 0 {
+		rowLines = append(rowLines, stMuted.Render("未读取到账号"))
+		rowLines = append(rowLines, stMuted.Render("请检查 config.toml"))
+	}
+	for _, name := range m.order {
+		rowLines = append(rowLines, m.accountLines(m.accounts[name], inner)...)
+	}
+	// 内容超长时保留底部最新的状态。
+	maxLines := h - 2
+	if maxLines < 1 {
+		maxLines = 1
+	}
+	if len(rowLines) > maxLines {
+		hidden := len(rowLines) - maxLines + 1
+		kept := append([]string{stMuted.Render(fmt.Sprintf("… 上方还有 %d 行", hidden))}, rowLines[len(rowLines)-maxLines+1:]...)
+		rowLines = kept
+	}
+	lines = append(lines, rowLines...)
+	return panelLines(title, lines, w, h, titleStyle)
+}
+
+func (m *model) renderAccountsCompact(w, h int) []string {
+	inner := w - 4
+	lines := make([]string, 0, h)
+	if len(m.order) == 0 {
+		lines = append(lines, stMuted.Render("未读取到账号，请检查 config.toml"))
+	}
+	for i, name := range m.order {
+		if i >= h-2 {
+			lines = append(lines, stMuted.Render(fmt.Sprintf("… 还有 %d 个账号", len(m.order)-i)))
+			break
+		}
+		r := m.accounts[name]
+		state := m.stateStyle(r.state).Render(r.state)
+		progress := ""
+		if r.need > 0 {
+			progress = stMuted.Render(fmt.Sprintf("%d/%d", r.done, r.need))
+		}
+		line := stateDot(r.state) + " " + stText.Render(clip(r.name, max(inner-16, 8)))
+		rest := state + "  " + progress
+		gap := inner - lipgloss.Width(stateDot(r.state)) - 1 - lipgloss.Width(clip(r.name, max(inner-16, 8))) - lipgloss.Width(rest)
+		if gap > 0 {
+			line += strings.Repeat(" ", gap)
+		} else {
+			line += " "
+		}
+		line += rest
+		lines = append(lines, line)
+	}
+	return panelLines("账号 · "+fmt.Sprint(len(m.order)), lines, w, h, stLabel)
+}
+
+func (m *model) accountLines(r *accountRow, inner int) []string {
+	state := r.state
+	if state == "" {
+		state = app.StateQueued
+	}
+	stateText := m.stateStyle(state).Render(state)
+	dot := stateDot(state)
+	name := stText.Render(clip(r.name, max(inner-lipgloss.Width(stateText)-4, 6)))
+	nameW := lipgloss.Width(name)
+	stateW := lipgloss.Width(stateText)
+	gap := inner - 2 - nameW - stateW
+	if gap < 0 {
+		gap = 0
+	}
+	head := dot + " " + name + strings.Repeat(" ", gap) + stateText
+
+	progress := ""
+	if r.need > 0 {
+		progress = fmt.Sprintf("%d/%d", r.done, r.need)
+	}
+	second := "  "
+	if r.need > 0 {
+		second += m.progressBar(r.done, r.need, 8) + " " + stMuted.Render(progress)
+		textW := inner - 2 - 8 - 1 - lipgloss.Width(progress) - 2
+		if r.detail != "" && textW > 2 {
+			second += "  " + stMuted.Render(clip(r.detail, textW))
+		}
+	} else {
+		detail := r.detail
+		if detail == "" {
+			detail = "等待开始"
+		}
+		second += stMuted.Render(clip(detail, max(inner-2, 4)))
+	}
+	return []string{head, second}
+}
+
+func (m *model) progressBar(done, need, w int) string {
+	if need <= 0 {
+		return stMuted.Render(strings.Repeat("▱", w))
+	}
+	filled := done * w / need
+	if filled > w {
+		filled = w
+	}
+	if filled < 0 {
+		filled = 0
+	}
+	return stAccent.Render(strings.Repeat("▰", filled)) + stMuted.Render(strings.Repeat("▱", w-filled))
+}
+
+func (m *model) stateStyle(state string) lipgloss.Style {
+	switch state {
+	case app.StateDone:
+		return stOK
+	case app.StateFailed:
+		return stErr
+	case app.StateStopped:
+		return stWarn
+	case app.StateStudy, app.StateExam, app.StateLogin:
+		return stAccent
+	default:
+		return stMuted
+	}
+}
+
+func stateDot(state string) string {
+	switch state {
+	case app.StateDone:
+		return stOK.Render("●")
+	case app.StateFailed:
+		return stErr.Render("●")
+	case app.StateStopped:
+		return stWarn.Render("●")
+	case app.StateStudy, app.StateExam, app.StateLogin:
+		return stAccent.Render("●")
+	default:
+		return stMuted.Render("○")
+	}
+}
+
+func (m *model) renderLogs(w, h int) []string {
+	logs := m.filteredLogs()
+	inner := w - 4
+	contentH := h - 2
+	if contentH < 1 {
+		contentH = 1
+	}
+	m.clampScroll()
+	end := len(logs) - m.offset
+	if end < 0 {
+		end = 0
+	}
+	start := end - contentH
+	if start < 0 {
+		start = 0
+	}
+	lines := make([]string, 0, contentH)
+	for _, entry := range logs[start:end] {
+		lines = append(lines, m.renderLogLine(entry, inner))
+	}
+	if len(lines) == 0 {
+		if len(m.logs) == 0 {
+			lines = append(lines, stMuted.Render("等待运行… 按 enter 开始"))
+		} else {
+			lines = append(lines, stMuted.Render("没有匹配的日志"))
+		}
+	}
+	title := fmt.Sprintf("实时日志 · %d", len(logs))
+	if m.offset > 0 {
+		title += fmt.Sprintf(" · 已上翻 %d 行", m.offset)
+	}
+	return panelLines(title, lines, w, h, stLabel)
+}
+
+func (m *model) renderLogLine(entry logLine, inner int) string {
+	ts := stMuted.Render(entry.time)
+	glyph, style := logStyle(entry.level)
+	glyph = style.Render(glyph)
+	accW := 0
+	acc := ""
+	if entry.account != "" && entry.account != "系统" {
+		accW = 12
+		acc = stAccent.Render(padRight(clip(entry.account, accW), accW))
+	}
+	used := lipgloss.Width(ts) + 2 + lipgloss.Width(glyph) + 1
+	if accW > 0 {
+		used += accW + 2
+	}
+	msgW := inner - used
+	if msgW < 4 {
+		msgW = 4
+	}
+	parts := []string{ts, " ", glyph, " "}
+	if accW > 0 {
+		parts = append(parts, acc, "  ")
+	}
+	parts = append(parts, style.Render(clip(entry.message, msgW)))
+	return strings.Join(parts, "")
+}
+
+func logStyle(level string) (string, lipgloss.Style) {
+	switch level {
+	case "ERROR":
+		return "✗", stErr
+	case "WARNING":
+		return "!", stWarn
+	case "SUCCESS":
+		return "✓", stOK
+	case "DEBUG":
+		return "·", stMuted
+	default:
+		return "·", stText
+	}
+}
+
+func (m *model) renderFooter() []string {
+	if m.pending != nil {
+		inner := m.width - 4
+		msg := stWarn.Render("需要输入")
+		lines := panelLines(msg, []string{
+			stText.Render(clip(m.pending.message, max(inner, 8))),
+			m.input.View(),
+		}, m.width, 4, stWarn)
+		lines = append(lines, stMuted.Render("  ")+stKey.Render("enter")+stMuted.Render(" 提交   ")+stKey.Render("esc")+stMuted.Render(" 跳过并返回   ")+stKey.Render("ctrl+c")+stMuted.Render(" 强制退出"))
+		return lines
+	}
+	if m.filterOn {
+		return []string{
+			" " + stAccent.Render("/") + " " + m.input.View(),
+			" " + stMuted.Render("enter 应用过滤 · esc 取消并返回 · ctrl+c 强制退出"),
+		}
+	}
+	if m.stopping {
+		return []string{"  " + stWarn.Render("正在停止…") + stMuted.Render("  等待当前步骤结束后自动收尾，") + stKey.Render("ctrl+c") + stMuted.Render(" 直接退出")}
+	}
+	var hints []string
+	if m.running {
+		hints = []string{keyHint("enter", "停止"), keyHint("esc", "退出"), keyHint("/", "过滤"), keyHint("↑↓", "滚动")}
+	} else if m.done {
+		hints = []string{keyHint("enter", "重新开始"), keyHint("esc", "退出"), keyHint("/", "过滤"), keyHint("↑↓", "滚动"), keyHint("g/G", "首尾")}
+	} else {
+		hints = []string{keyHint("enter", "开始"), keyHint("esc", "退出"), keyHint("/", "过滤"), keyHint("↑↓", "滚动")}
+	}
+	line := "  " + strings.Join(hints, stMuted.Render("   "))
+	if m.done && m.errText != "" {
+		return []string{clip(stErr.Render("  "+m.errText), m.width)}
+	}
+	return []string{line}
+}
+
+func keyHint(key, label string) string {
+	return stKey.Render(key) + " " + stMuted.Render(label)
+}
+
+// panelLines 画一个圆角面板：标题写在左上角，内容按宽度裁剪、按高度补齐。
+func panelLines(title string, content []string, w, h int, titleStyle lipgloss.Style) []string {
+	if w < 4 || h < 2 {
+		return nil
+	}
+	inner := w - 4
+	top := "╭"
+	if title != "" {
+		top += "─ " + titleStyle.Render(title) + " "
+	} else {
+		top += "─"
+	}
+	right := w - 1 - lipgloss.Width(top)
+	if right < 0 {
+		top = clip(top, w-1)
+		right = 0
+	}
+	top += strings.Repeat("─", right) + "╮"
+
+	out := make([]string, 0, h)
+	out = append(out, stBorder.Render(top))
+	for i := 0; i < h-2; i++ {
+		line := ""
+		if i < len(content) {
+			line = content[i]
+		}
+		out = append(out, stBorder.Render("│")+" "+padRight(clip(line, inner), inner)+" "+stBorder.Render("│"))
+	}
+	bottom := "╰" + strings.Repeat("─", w-2) + "╯"
+	out = append(out, stBorder.Render(bottom))
+	return out
+}
+
+func joinColumns(left, right []string, gap, height int) []string {
+	wLeft := 0
+	if len(left) > 0 {
+		wLeft = lipgloss.Width(left[0])
+	}
+	out := make([]string, 0, height)
+	for i := 0; i < height; i++ {
+		l := ""
+		if i < len(left) {
+			l = left[i]
+		}
+		r := ""
+		if i < len(right) {
+			r = right[i]
+		}
+		out = append(out, padRight(l, wLeft)+strings.Repeat(" ", gap)+r)
+	}
+	return out
+}
+
+// clip 按显示宽度截断字符串，ANSI 转义序列与宽字符都由 ansi 处理。
+func clip(s string, w int) string {
+	if w <= 0 {
 		return ""
 	}
-	r := []rune(s)
-	if len(r) <= n {
+	if ansi.StringWidth(s) <= w {
 		return s
 	}
-	return string(r[:n-1]) + "…"
+	return ansi.Truncate(s, w, "…")
+}
+
+func padRight(s string, w int) string {
+	pad := w - lipgloss.Width(s)
+	if pad <= 0 {
+		return s
+	}
+	return s + strings.Repeat(" ", pad)
 }
 
 func max(a, b int) int {
@@ -466,16 +932,26 @@ func max(a, b int) int {
 
 // Run 启动 TUI，返回进程退出码。
 func Run(cli config.CLI) int {
+	if err := app.Prepare(cli); err != nil {
+		fmt.Println("初始化数据目录失败：", err)
+		return 1
+	}
 	rt := newRuntime(cli)
 	m := newModel(rt)
+	m.preloadAccounts()
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	rt.program = p
-	go rt.start()
+	// 不自动开始：等用户在界面上按 enter 再启动任务。
 	if _, err := p.Run(); err != nil {
 		fmt.Println("界面异常退出：", err)
 		return 1
 	}
-	rt.session.Stop(3 * time.Second)
+	if m.forceQuit {
+		// ctrl+c：不再等待，进程退出即可。
+		rt.session.Cancel()
+	} else {
+		rt.session.Stop(2 * time.Second)
+	}
 	logx.SetConsole(true)
 	return 0
 }

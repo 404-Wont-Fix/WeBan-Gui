@@ -766,7 +766,10 @@ func (c *Client) aiSearch(question map[string]any) ([]string, error) {
 }
 
 func (c *Client) postAI(endpoint, apiKey string, body []byte, timeout int) (string, error) {
-	ctx := context.Background()
+	ctx := c.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var cancel context.CancelFunc
 	if timeout > 0 {
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Second)

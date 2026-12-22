@@ -5,6 +5,7 @@ package gui
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -45,9 +46,10 @@ type promptEvent struct {
 }
 
 type runEvent struct {
-	Running bool   `json:"running"`
-	Summary string `json:"summary"`
-	Error   string `json:"error"`
+	Running  bool   `json:"running"`
+	Stopping bool   `json:"stopping"`
+	Summary  string `json:"summary"`
+	Error    string `json:"error"`
 }
 
 type configEvent struct {
@@ -75,6 +77,9 @@ type Service struct {
 
 	promptSeq atomic.Int64
 	pending   sync.Map // id(string) -> chan string
+
+	// stopping 表示已经发出取消信号但运行还没收尾，期间不许再次开始。
+	stopping atomic.Bool
 }
 
 func NewService(cli config.CLI) *Service {
@@ -130,6 +135,7 @@ func (s *Service) Summary(sum app.RunSummary) {
 	snapshot := s.snapshotLocked()
 	s.mu.Unlock()
 	s.emit("state:accounts", snapshot)
+	s.emitRun("")
 }
 
 func (s *Service) account(name string) *accountView {
@@ -186,7 +192,7 @@ func (s *Service) registerEvents(a *application.App) {
 	a.Event.On("ui:ready", func(e *application.CustomEvent) {
 		s.preloadAccounts()
 		s.emitConfig()
-		s.emitRun(false, "")
+		s.emitRun("")
 	})
 	a.Event.On("ui:start", func(e *application.CustomEvent) {
 		s.start()
@@ -267,17 +273,22 @@ func (s *Service) emitConfig() {
 	s.emit("data:config", configEvent{Path: paths.ConfigPath, Text: string(text)})
 }
 
-func (s *Service) emitRun(running bool, errText string) {
+func (s *Service) emitRun(errText string) {
 	s.mu.Lock()
 	summary := s.summary
 	s.mu.Unlock()
-	s.emit("state:run", runEvent{Running: running, Summary: summary, Error: errText})
+	s.emit("state:run", runEvent{
+		Running:  s.session.Running(),
+		Stopping: s.stopping.Load(),
+		Summary:  summary,
+		Error:    errText,
+	})
 }
 
 // ---------- 运行控制 ----------
 
 func (s *Service) start() {
-	if s.session.Running() {
+	if s.session.Running() || s.stopping.Load() {
 		return
 	}
 	s.mu.Lock()
@@ -296,23 +307,26 @@ func (s *Service) start() {
 			Message: e.Message,
 		})
 	})
+	opts := app.RunOptions{CLI: s.cli, AllowPrompts: true, Prompter: s, Reporter: s}
+	if err := s.session.Start(opts); err != nil {
+		remove()
+		s.stopping.Store(false)
+		s.emitRun(err.Error())
+		return
+	}
+	s.emitRun("")
 	go func() {
 		defer remove()
-		s.emitRun(true, "")
-		opts := app.RunOptions{CLI: s.cli, AllowPrompts: true, Prompter: s, Reporter: s}
-		if err := s.session.Start(opts); err != nil {
-			s.emitRun(false, err.Error())
-			return
-		}
 		for s.session.Running() {
-			time.Sleep(300 * time.Millisecond)
+			time.Sleep(150 * time.Millisecond)
 		}
 		errText := ""
-		if err := s.session.Err(); err != nil {
+		if err := s.session.Err(); err != nil && !errors.Is(err, context.Canceled) {
 			errText = err.Error()
 		}
+		s.stopping.Store(false)
 		s.emitAccounts()
-		s.emitRun(false, errText)
+		s.emitRun(errText)
 	}()
 }
 
@@ -320,14 +334,24 @@ func (s *Service) stop() {
 	if !s.session.Running() {
 		return
 	}
-	s.emit("toast", toastEvent{Level: "info", Message: "正在停止…"})
+	if !s.stopping.CompareAndSwap(false, true) {
+		return
+	}
+	s.emit("toast", toastEvent{Level: "info", Message: "正在停止，等待当前步骤结束…"})
+	// 先把「停止中」推给界面：按钮立刻锁定，不再出现点了没反应的错觉。
+	s.emitRun("")
+	s.session.Cancel()
 	go func() {
-		if !s.session.Stop(8 * time.Second) {
-			s.emit("toast", toastEvent{Level: "warning", Message: "停止超时，请稍后重试"})
+		deadline := time.Now().Add(20 * time.Second)
+		for s.session.Running() && time.Now().Before(deadline) {
+			time.Sleep(100 * time.Millisecond)
+		}
+		if s.session.Running() {
+			s.emit("toast", toastEvent{Level: "warning", Message: "网络请求尚未返回，稍后会自动停止"})
 			return
 		}
 		s.emitAccounts()
-		s.emitRun(false, "")
+		s.emitRun("")
 	}()
 }
 

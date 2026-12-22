@@ -54,6 +54,23 @@ type API struct {
 	client  *http.Client
 	bare    *http.Client
 	sleep   func(time.Duration)
+	// ctx 是整次运行的生命周期，取消后所有在途请求立即中断。
+	ctx context.Context
+}
+
+// SetContext 让 API 的请求跟随运行上下文，取消后不再重试。
+func (a *API) SetContext(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	a.ctx = ctx
+}
+
+func (a *API) baseContext() context.Context {
+	if a.ctx == nil {
+		return context.Background()
+	}
+	return a.ctx
 }
 
 func New(account, password string, user map[string]any, debug bool, log *logx.Logger) *API {
@@ -243,8 +260,12 @@ func (a *API) roundTrip(c *call) (int, []byte, error) {
 	if c.retryLimit > 0 {
 		limit = c.retryLimit
 	}
+	base := a.baseContext()
 	for attempt := 0; ; attempt++ {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		if err := base.Err(); err != nil {
+			return 0, nil, err
+		}
+		ctx, cancel := context.WithTimeout(base, timeout)
 		var rdr io.Reader
 		if c.body != nil {
 			rdr = bytes.NewReader(c.body)
@@ -262,8 +283,13 @@ func (a *API) roundTrip(c *call) (int, []byte, error) {
 				resp.Body.Close()
 			}
 			cancel()
+			if ctxErr := base.Err(); ctxErr != nil {
+				return 0, nil, ctxErr
+			}
 			if c.retryTransport && attempt < limit && retryableTransportError(err) {
-				a.waitTransportRetry(c, err, attempt, limit)
+				if !a.waitTransportRetry(c, err, attempt, limit) {
+					return 0, nil, base.Err()
+				}
 				continue
 			}
 			a.logTransport(c.method, c.url, err)
@@ -273,8 +299,13 @@ func (a *API) roundTrip(c *call) (int, []byte, error) {
 		resp.Body.Close()
 		cancel()
 		if readErr != nil {
+			if ctxErr := base.Err(); ctxErr != nil {
+				return 0, nil, ctxErr
+			}
 			if c.retryTransport && attempt < limit && retryableTransportError(readErr) {
-				a.waitTransportRetry(c, readErr, attempt, limit)
+				if !a.waitTransportRetry(c, readErr, attempt, limit) {
+					return 0, nil, base.Err()
+				}
 				continue
 			}
 			a.logTransport(c.method, c.url, readErr)
@@ -302,16 +333,28 @@ func retryableTransportError(err error) bool {
 		errors.Is(err, syscall.EPIPE)
 }
 
-func (a *API) waitTransportRetry(c *call, err error, attempt, limit int) {
+// waitTransportRetry 等待下一次重试；运行被取消时返回 false 让调用方直接退出。
+func (a *API) waitTransportRetry(c *call, err error, attempt, limit int) bool {
 	delay := transportRetryDelay * time.Duration(1<<attempt)
 	if a.Log != nil {
 		a.Log.Warningf("%s %s 请求异常，%s 后重试（第 %d/%d 次）：%s", c.method, c.url, delay, attempt+1, limit, err)
 	}
+	base := a.baseContext()
 	if a.sleep != nil {
 		a.sleep(delay)
-		return
+		return base.Err() == nil
 	}
-	time.Sleep(delay)
+	if base.Err() != nil {
+		return false
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-base.Done():
+		return false
+	}
 }
 
 func buildURL(raw string, query []kv) (string, error) {

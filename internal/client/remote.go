@@ -2,6 +2,7 @@ package client
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -17,6 +18,7 @@ type remoteCaptcha struct {
 	base  string
 	token string
 	http  *http.Client
+	ctx   context.Context
 }
 
 func newRemote(base, token string) *remoteCaptcha {
@@ -28,7 +30,16 @@ func newRemote(base, token string) *remoteCaptcha {
 		base:  base,
 		token: strings.TrimSpace(token),
 		http:  &http.Client{},
+		ctx:   context.Background(),
 	}
+}
+
+// SetContext 让验证码请求跟随运行上下文，停止时立即中断。
+func (r *remoteCaptcha) SetContext(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	r.ctx = ctx
 }
 
 func (r *remoteCaptcha) Text(image []byte) (string, error) {
@@ -88,7 +99,7 @@ func (r *remoteCaptcha) post(path string, payload any, timeout time.Duration, de
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest(http.MethodPost, r.base+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(r.ctx, http.MethodPost, r.base+path, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -100,6 +111,9 @@ func (r *remoteCaptcha) post(path string, payload any, timeout time.Duration, de
 	client.Timeout = timeout
 	resp, err := client.Do(req)
 	if err != nil {
+		if ctxErr := r.ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		return fmt.Errorf("验证码服务不可达 %s: %s", r.base, err.Error())
 	}
 	defer resp.Body.Close()

@@ -37,7 +37,7 @@ func TestModelEmptyStateFitsHeight(t *testing.T) {
 	m := newModel(rt)
 	m.width, m.height = 80, 24
 	m.resize()
-	_, _ = m.Update(runDoneMsg(nil))
+	_, _ = m.Update(runDoneMsg{})
 	view := m.View()
 	if lines := strings.Count(view, "\n") + 1; lines > m.height {
 		t.Fatalf("view has %d lines, terminal height %d:\n%s", lines, m.height, view)
@@ -76,3 +76,4 @@ func TestModelPromptFlow(t *testing.T) {
 		t.Fatal("pending prompt not cleared")
 	}
 }
+

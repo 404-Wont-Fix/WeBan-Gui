@@ -3,7 +3,9 @@ import { Events, Window } from '/wails/runtime.js'
 const state = {
   accounts: [],
   running: false,
+  stopping: false,
   filter: '',
+  logs: [],
   prompt: null,
 }
 
@@ -104,29 +106,43 @@ function renderAccounts() {
 }
 
 function renderRun(data) {
+  const wasRunning = state.running
   state.running = !!data.running
+  state.stopping = !!data.stopping
+  if (!wasRunning && state.running) {
+    state.logs = []
+    renderLogs()
+  }
   const pill = el('status-pill')
   const text = el('status-text')
+  pill.classList.toggle('running', state.running && !state.stopping)
+  pill.classList.toggle('stopping', state.running && state.stopping)
+  pill.classList.toggle('error', !state.running && !!data.error)
   if (state.running) {
-    pill.classList.add('running')
-    pill.classList.remove('error')
-    text.textContent = '运行中'
+    text.textContent = state.stopping ? '停止中' : '运行中'
   } else {
-    pill.classList.remove('running')
-    pill.classList.toggle('error', !!data.error)
     text.textContent = data.error || '空闲'
   }
-  el('btn-start').disabled = state.running
-  el('btn-stop').disabled = !state.running
-  el('summary').textContent = data.summary || (state.running ? '正在执行…' : '尚未运行')
+  el('btn-start').disabled = state.running || state.stopping
+  el('btn-stop').disabled = !state.running || state.stopping
+  if (data.summary) {
+    el('summary').textContent = data.summary
+  } else if (state.stopping) {
+    el('summary').textContent = '正在停止…'
+  } else if (state.running) {
+    el('summary').textContent = '正在执行…'
+  } else {
+    el('summary').textContent = '尚未运行'
+  }
 }
 
-function appendLog(entry) {
-  if (state.filter && !entry.message.toLowerCase().includes(state.filter)) {
-    return
-  }
-  const box = el('logs')
-  const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 24
+function matchFilter(entry) {
+  if (!state.filter) return true
+  const haystack = `${entry.account || ''} ${entry.message || ''}`.toLowerCase()
+  return haystack.includes(state.filter)
+}
+
+function buildLogLine(entry) {
   const line = document.createElement('div')
   line.className = 'log-line ' + (entry.level || '').toLowerCase()
 
@@ -147,7 +163,39 @@ function appendLog(entry) {
   parts.push(msg)
 
   line.append(...parts)
-  box.appendChild(line)
+  return line
+}
+
+function renderLogs() {
+  const box = el('logs')
+  box.innerHTML = ''
+  const visible = state.logs.filter(matchFilter)
+  if (visible.length === 0) {
+    const empty = document.createElement('div')
+    empty.className = 'log-empty'
+    empty.textContent = state.logs.length === 0 ? '等待运行…' : '没有匹配的日志'
+    box.appendChild(empty)
+    return
+  }
+  const frag = document.createDocumentFragment()
+  for (const entry of visible) {
+    frag.appendChild(buildLogLine(entry))
+  }
+  box.appendChild(frag)
+  box.scrollTop = box.scrollHeight
+}
+
+function appendLog(entry) {
+  state.logs.push(entry)
+  if (state.logs.length > 2000) {
+    state.logs.splice(0, state.logs.length - 2000)
+  }
+  if (!matchFilter(entry)) return
+  const box = el('logs')
+  const empty = box.querySelector('.log-empty')
+  if (empty) empty.remove()
+  const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 24
+  box.appendChild(buildLogLine(entry))
   while (box.childElementCount > 2000) {
     box.removeChild(box.firstElementChild)
   }
@@ -214,9 +262,7 @@ function bindActions() {
 
   el('log-filter').addEventListener('input', (e) => {
     state.filter = e.target.value.trim().toLowerCase()
-    const box = el('logs')
-    box.innerHTML = ''
-    // 过滤变化后由后续日志重建，简单起见只清空当前视图。
+    renderLogs()
   })
 
   el('btn-prompt-ok').addEventListener('click', () => answerPrompt(el('prompt-input').value))
@@ -257,6 +303,7 @@ function boot() {
   bindEvents()
   renderAccounts()
   renderRun({ running: false })
+  renderLogs()
   Events.Emit('ui:ready')
 }
 

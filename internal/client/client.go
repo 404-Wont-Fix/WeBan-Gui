@@ -157,6 +157,9 @@ func New(opts Options) (*Client, error) {
 	if c.ctx == nil {
 		c.ctx = context.Background()
 	}
+	// 让 HTTP 层和验证码服务都跟随同一份取消信号。
+	c.api.SetContext(c.ctx)
+	c.remote.SetContext(c.ctx)
 	code, err := c.lookupTenantCode()
 	if err != nil {
 		return nil, err

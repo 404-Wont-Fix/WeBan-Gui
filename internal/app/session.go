@@ -58,16 +58,12 @@ func (s *Session) Start(opts RunOptions) error {
 
 // Stop 请求停止并等待退出，超时则放弃等待。
 func (s *Session) Stop(timeout time.Duration) bool {
-	s.mu.Lock()
-	cancel := s.cancel
-	done := s.done
-	s.mu.Unlock()
-	if cancel == nil || done == nil {
-		return true
-	}
-	cancel()
 	if timeout <= 0 {
 		timeout = 5 * time.Second
+	}
+	done := s.cancelRun()
+	if done == nil {
+		return true
 	}
 	select {
 	case <-done:
@@ -75,6 +71,23 @@ func (s *Session) Stop(timeout time.Duration) bool {
 	case <-time.After(timeout):
 		return false
 	}
+}
+
+// Cancel 只发出取消信号，不等待运行结束，供界面立即反馈「停止中」。
+func (s *Session) Cancel() {
+	s.cancelRun()
+}
+
+func (s *Session) cancelRun() <-chan struct{} {
+	s.mu.Lock()
+	cancel := s.cancel
+	done := s.done
+	s.mu.Unlock()
+	if cancel == nil || done == nil {
+		return nil
+	}
+	cancel()
+	return done
 }
 
 func (s *Session) Running() bool {
