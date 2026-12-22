@@ -7,6 +7,12 @@ const state = {
   filter: '',
   logs: [],
   prompt: null,
+  hasRun: false,
+  startedAt: 0,
+  elapsed: 0,
+  summary: '',
+  lastError: '',
+  ticker: null,
 }
 
 const el = (id) => document.getElementById(id)
@@ -75,6 +81,7 @@ function renderAccounts() {
     li.className = 'empty'
     li.textContent = '配置里还没有账号'
     list.appendChild(li)
+    renderSummary()
     return
   }
   for (const acc of state.accounts) {
@@ -103,16 +110,98 @@ function renderAccounts() {
     li.append(avatar, meta, badge)
     list.appendChild(li)
   }
+  renderSummary()
+}
+
+function formatDuration(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  const pad = (n) => String(n).padStart(2, '0')
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`
+}
+
+function totalProgress() {
+  let done = 0
+  let need = 0
+  for (const acc of state.accounts) {
+    if (acc.need > 0) {
+      done += acc.done
+      need += acc.need
+    }
+  }
+  return { done, need }
+}
+
+// 底部状态条只在跑过任务后出现：运行中显示用时与进度，结束后显示本次汇总。
+function renderSummary() {
+  const card = el('summary-card')
+  if (!state.hasRun) {
+    card.hidden = true
+    return
+  }
+  card.hidden = false
+  const elapsed = state.running ? Date.now() - state.startedAt : state.elapsed
+  const parts = []
+  if (state.running) {
+    parts.push(state.stopping ? '停止中' : '运行中')
+  } else {
+    parts.push(state.lastError ? '已结束（有错误）' : '已结束')
+  }
+  parts.push(`用时 ${formatDuration(elapsed)}`)
+  const p = totalProgress()
+  if (p.need > 0) {
+    parts.push(`进度 ${p.done}/${p.need}`)
+  }
+  if (state.summary) {
+    parts.push(state.summary)
+  }
+  if (state.lastError) {
+    parts.push(state.lastError)
+  }
+  el('summary').textContent = parts.join(' · ')
+
+  const dot = el('summary-dot')
+  dot.classList.toggle('run', state.running && !state.stopping)
+  dot.classList.toggle('stop', state.running && state.stopping)
+  dot.classList.toggle('err', !state.running && !!state.lastError)
+}
+
+function startTicker() {
+  if (state.ticker) return
+  state.ticker = setInterval(renderSummary, 1000)
+}
+
+function stopTicker() {
+  if (state.ticker) {
+    clearInterval(state.ticker)
+    state.ticker = null
+  }
 }
 
 function renderRun(data) {
   const wasRunning = state.running
   state.running = !!data.running
   state.stopping = !!data.stopping
+  state.lastError = data.error || ''
   if (!wasRunning && state.running) {
+    state.hasRun = true
+    state.startedAt = Date.now()
+    state.elapsed = 0
+    state.summary = ''
     state.logs = []
     renderLogs()
+    startTicker()
   }
+  if (data.summary) {
+    state.summary = data.summary
+  }
+  if (wasRunning && !state.running) {
+    state.elapsed = Date.now() - state.startedAt
+    stopTicker()
+  }
+
   const pill = el('status-pill')
   const text = el('status-text')
   pill.classList.toggle('running', state.running && !state.stopping)
@@ -125,15 +214,7 @@ function renderRun(data) {
   }
   el('btn-start').disabled = state.running || state.stopping
   el('btn-stop').disabled = !state.running || state.stopping
-  if (data.summary) {
-    el('summary').textContent = data.summary
-  } else if (state.stopping) {
-    el('summary').textContent = '正在停止…'
-  } else if (state.running) {
-    el('summary').textContent = '正在执行…'
-  } else {
-    el('summary').textContent = '尚未运行'
-  }
+  renderSummary()
 }
 
 function matchFilter(entry) {

@@ -14821,6 +14821,27 @@
     ],
     "type": 1
   },
+  "以下哪项不是职业道德教育的主要内容？": {
+    "optionList": [
+      {
+        "content": "诚信品质教育",
+        "isCorrect": 2
+      },
+      {
+        "content": "敬业精神教育",
+        "isCorrect": 2
+      },
+      {
+        "content": "合作精神教育",
+        "isCorrect": 2
+      },
+      {
+        "content": "休闲娱乐教育",
+        "isCorrect": 1
+      }
+    ],
+    "type": 1
+  },
   "以下哪项不是职场通用的职业道德内涵？": {
     "optionList": [
       {
@@ -25739,6 +25760,10 @@
       {
         "content": "操作迟钝",
         "isCorrect": 1
+      },
+      {
+        "content": "神经敏感",
+        "isCorrect": 2
       }
     ],
     "type": 2
