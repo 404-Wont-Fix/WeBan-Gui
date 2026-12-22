@@ -16,7 +16,6 @@ import (
 	"github.com/hangone/WeBan/internal/config"
 	"github.com/hangone/WeBan/internal/course"
 	"github.com/hangone/WeBan/internal/jsonx"
-	"github.com/hangone/WeBan/internal/term"
 )
 
 const browserUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36"
@@ -49,6 +48,9 @@ func (c *Client) RunExam(examMode string, randomAnswer bool, examQuestionTime st
 	}
 	planNum, submitted, skipped := 0, 0, 0
 	for _, project := range projects {
+		if err := c.canceled(); err != nil {
+			return err
+		}
 		name := valueString(project["projectName"])
 		startable, notice := projectStartable(project)
 		if !startable {
@@ -340,6 +342,9 @@ func (c *Client) oneExam(plan map[string]any, projectName string, base, upper in
 		return nil
 	}
 	for i, question := range miss {
+		if err := c.canceled(); err != nil {
+			return err
+		}
 		typeLabel := "未知"
 		if v, ok := question["typeLabel"]; ok {
 			typeLabel = valueString(v)
@@ -361,12 +366,12 @@ func (c *Client) oneExam(plan map[string]any, projectName string, base, upper in
 				useTime = base + roll
 				c.log.Infof("[%d/%d] AI 搜题作答成功 (%s)，等待 %s: %s...",
 					i+1, len(miss), typeLabel, formatDuration(float64(useTime)), runePrefix(title, 40))
-				if err := sleepSec(float64(useTime)); err != nil {
+				if err := c.sleepSec(float64(useTime)); err != nil {
 					return err
 				}
 			}
 		}
-		if len(ids) == 0 && (randomAnswer || term.NonInteractive()) {
+		if len(ids) == 0 && (randomAnswer || !c.canPrompt()) {
 			ids = autoSelect(question)
 			roll, err := randUpTo(upper)
 			if err != nil {
@@ -375,7 +380,7 @@ func (c *Client) oneExam(plan map[string]any, projectName string, base, upper in
 			useTime = base + roll
 			c.log.Infof("[%d/%d] 随机作答 (%s)，等待 %s: %s...",
 				i+1, len(miss), typeLabel, formatDuration(float64(useTime)), runePrefix(title, 40))
-			if err := sleepSec(float64(useTime)); err != nil {
+			if err := c.sleepSec(float64(useTime)); err != nil {
 				return err
 			}
 		} else if len(ids) == 0 {
@@ -475,6 +480,9 @@ func (c *Client) oneExam(plan map[string]any, projectName string, base, upper in
 		c.log.Infof("开始答题库中的题目，共 %d 道题目", len(have))
 	}
 	for i, item := range have {
+		if err := c.canceled(); err != nil {
+			return err
+		}
 		question := item.question
 		c.log.Infof("[%d/%d] 题目在题库中，开始答题", i+1, len(have))
 		typeLabel, ok := question["typeLabel"]
@@ -493,7 +501,7 @@ func (c *Client) oneExam(plan map[string]any, projectName string, base, upper in
 		}
 		useTime := base + roll
 		c.log.Infof("等待 %s，模拟答题中...", formatDuration(float64(useTime)))
-		if err := sleepSec(float64(useTime)); err != nil {
+		if err := c.sleepSec(float64(useTime)); err != nil {
 			return err
 		}
 		qid, ok := question["id"]
@@ -718,7 +726,9 @@ func (c *Client) aiSearch(question map[string]any) ([]string, error) {
 			if attempt < maxRetries {
 				wait := attempt * 2
 				c.log.Warningf("AI 搜题第 %d 次请求失败，%ds 后重试：%s", attempt, wait, err.Error())
-				time.Sleep(time.Duration(wait) * time.Second)
+				if sleepErr := c.sleepSec(float64(wait)); sleepErr != nil {
+					return nil, sleepErr
+				}
 				continue
 			}
 			c.log.Errorf("AI 搜题请求失败（已重试 %d 次）：%s", maxRetries, err.Error())

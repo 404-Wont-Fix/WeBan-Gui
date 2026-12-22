@@ -43,6 +43,26 @@ Mac可在“关于本机”中查看芯片型号。Apple M系列选arm64，Intel
   ./WeBan-linux-x64     # ARM 服务器换成 WeBan-linux-arm64
   ```
 
+#### 图形界面与终端界面
+
+`WeBan-gui-*` 是带界面的版本，同一个程序按启动方式自动选择界面：
+
+- Windows：双击 `WeBan-gui-windows-amd64.exe` 打开图形界面；在命令行里运行同一个文件则进入全屏终端界面。
+- macOS：下载 `WeBan-gui-macos-<芯片>.app.zip`，解开后双击 `WeBan.app` 是图形界面；直接运行解压出的二进制或 `./WeBan` 是终端界面。
+- 无终端环境（Docker、重定向输出、`--help`、`server` 子命令）始终是纯文本输出，行为和以前一致。
+
+强制指定界面：
+
+```bash
+./WeBan-gui-windows-amd64.exe --gui    # 强制图形界面
+./WeBan-gui-windows-amd64.exe --tui    # 强制全屏终端界面
+./WeBan-gui-windows-amd64.exe --cli    # 强制纯文本输出
+```
+
+也可以设置环境变量 `WB_GUI=1` / `WB_GUI=0`。
+
+终端界面里：`Enter` 开始或停止，`q` 退出，`/` 过滤日志，`↑↓` 滚动，`g` / `G` 跳到首尾；验证码和手动作答会以弹窗形式出现在界面底部。
+
 #### 填写账号
 
 首次运行时，按提示输入学校、账号和密码：

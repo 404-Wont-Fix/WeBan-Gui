@@ -35,7 +35,24 @@ type Options struct {
 	AI                            map[string]any
 	VideoSpeed                    float64
 	JupiterFallback               bool
+
+	// Context 控制整次运行的生命周期，取消后睡眠与循环会尽快退出。
+	Context context.Context
+	// Prompter 接管需要人工输入的场景（验证码、手动作答）；为 nil 时用终端。
+	Prompter Prompter
+	// NonInteractive 表示当前没有任何可交互终端，题库外题目只能随机作答。
+	NonInteractive bool
+	// OnPhase 在进入学习 / 考试阶段时回调，供 GUI、TUI 更新状态。
+	OnPhase func(phase string)
+	// OnProgress 在拿到项目进度时回调。
+	OnProgress func(project string, done, need int)
 }
+
+// PhaseStudy / PhaseExam 是阶段回调的取值。
+const (
+	PhaseStudy = "学习中"
+	PhaseExam  = "考试中"
+)
 
 type Client struct {
 	log             *logx.Logger
@@ -57,6 +74,11 @@ type Client struct {
 	answers         answerCache
 	examSubmitted   int
 	incomplete      []string
+	ctx             context.Context
+	prompter        Prompter
+	nonInteractive  bool
+	onPhase         func(string)
+	onProgress      func(string, int, int)
 }
 
 type etaCourse struct {
@@ -126,6 +148,14 @@ func New(opts Options) (*Client, error) {
 		etaCourse:       map[string]*etaCourse{},
 		ai:              opts.AI,
 		remote:          newRemote(opts.CaptchaURL, opts.CaptchaToken),
+		ctx:             opts.Context,
+		prompter:        opts.Prompter,
+		nonInteractive:  opts.NonInteractive,
+		onPhase:         opts.OnPhase,
+		onProgress:      opts.OnProgress,
+	}
+	if c.ctx == nil {
+		c.ctx = context.Background()
 	}
 	code, err := c.lookupTenantCode()
 	if err != nil {
@@ -140,11 +170,61 @@ func New(opts Options) (*Client, error) {
 }
 
 func (c *Client) prompt(message string) (string, error) {
-	line, err := term.Ask(message)
+	var line string
+	var err error
+	if c.prompter != nil {
+		line, err = c.prompter.Ask(c.ctx, message)
+	} else {
+		line, err = term.Ask(message)
+	}
 	if err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(line), nil
+}
+
+// promptImage 在界面支持图片时把验证码图片一起传过去。
+func (c *Client) promptImage(message string, image []byte) (string, error) {
+	if c.prompter != nil {
+		if ip, ok := c.prompter.(ImagePrompter); ok {
+			line, err := ip.AskImage(c.ctx, message, image)
+			if err != nil {
+				return "", err
+			}
+			return strings.TrimSpace(line), nil
+		}
+	}
+	return c.prompt(message)
+}
+
+// canceled 返回 ctx 的取消原因，未取消时为 nil。
+func (c *Client) canceled() error {
+	if c.ctx == nil {
+		return nil
+	}
+	select {
+	case <-c.ctx.Done():
+		return c.ctx.Err()
+	default:
+		return nil
+	}
+}
+
+// canPrompt 表示当前有可用的人工输入通道。
+func (c *Client) canPrompt() bool {
+	return c.prompter != nil || !c.nonInteractive
+}
+
+func (c *Client) phase(name string) {
+	if c.onPhase != nil {
+		c.onPhase(name)
+	}
+}
+
+func (c *Client) reportProgress(project string, done, need int) {
+	if c.onProgress != nil {
+		c.onProgress(project, done, need)
+	}
 }
 
 func formatDuration(seconds float64) string {
@@ -211,7 +291,7 @@ func (c *Client) Login() (map[string]any, error) {
 				return nil, err
 			}
 			openURL("file://" + captchaPath)
-			verifyCode, err = c.prompt(fmt.Sprintf("[%s] 请在 %s 查看验证码图片输入验证码：", accountID, captchaPath))
+			verifyCode, err = c.promptImage(fmt.Sprintf("[%s] 请在 %s 查看验证码图片输入验证码：", accountID, captchaPath), img)
 			if err != nil {
 				return nil, err
 			}
@@ -330,7 +410,9 @@ func (c *Client) readMustNotices(batch string) error {
 				if sec > 300 {
 					sec = 300
 				}
-				time.Sleep(time.Duration(sec * float64(time.Second)))
+				if err := c.sleepSec(sec); err != nil {
+					return err
+				}
 			}
 		}
 		if _, err := c.api.ViewMustNotice(valueString(nid)); err != nil {
@@ -821,15 +903,22 @@ func openURL(raw string) {
 	_ = cmd.Start()
 }
 
-func sleepSec(sec float64) error {
+// sleepSec 等待指定秒数，运行被取消时立即返回。
+func (c *Client) sleepSec(sec float64) error {
 	if sec == 0 {
 		return nil
 	}
 	if sec < 0 {
 		return fmt.Errorf("sleep length must be non-negative")
 	}
-	time.Sleep(time.Duration(sec * float64(time.Second)))
-	return nil
+	timer := time.NewTimer(time.Duration(sec * float64(time.Second)))
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-c.ctx.Done():
+		return c.ctx.Err()
+	}
 }
 
 func roundToEven(x float64) int {

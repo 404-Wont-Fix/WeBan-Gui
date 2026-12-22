@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -18,37 +19,47 @@ import (
 
 var answerSync sync.Mutex
 
-func runAccounts(cli config.CLI, accounts []map[string]any, settings, ai map[string]any, nonInteractive bool, runTS string, workers int, parallel bool) error {
+func runAccounts(ctx context.Context, cli config.CLI, accounts []map[string]any, settings, ai map[string]any, opts RunOptions, runTS string, workers int, parallel bool) error {
 	log := logx.System()
 	if parallel && len(accounts) > 1 {
 		if workers < 1 {
 			return errors.New("max_workers must be greater than 0")
 		}
 		log.Infof("使用多线程模式，最大并发数: %d", workers)
-		return runParallel(cli, accounts, settings, ai, nonInteractive, runTS, workers)
+		return runParallel(ctx, cli, accounts, settings, ai, opts, runTS, workers)
 	}
 	log.Info("使用单线程模式，逐个执行")
-	okN, badN := 0, 0
+	okN, badN, stoppedN := 0, 0, 0
 	for i, cfg := range accounts {
-		if runAccount(cli, cfg, settings, ai, nonInteractive, runTS, i) {
+		if err := ctx.Err(); err != nil {
+			stoppedN += len(accounts) - i
+			break
+		}
+		markAccount(opts.Reporter, accountLabel(cfg), StateQueued, "等待执行")
+		switch runAccount(ctx, cli, cfg, settings, ai, opts, runTS, i) {
+		case resultOK:
 			okN++
-		} else {
+		case resultStopped:
+			stoppedN++
+		default:
 			badN++
 		}
 	}
-	log.Infof("所有账号执行完成！成功: %d，失败: %d", okN, badN)
+	log.Infof("所有账号执行完成！成功: %d，失败: %d，已停止: %d", okN, badN, stoppedN)
+	reportSummary(opts.Reporter, RunSummary{Success: okN, Failed: badN, Stopped: stoppedN})
 	return nil
 }
 
-func runParallel(cli config.CLI, accounts []map[string]any, settings, ai map[string]any, nonInteractive bool, runTS string, workers int) error {
+func runParallel(ctx context.Context, cli config.CLI, accounts []map[string]any, settings, ai map[string]any, opts RunOptions, runTS string, workers int) error {
 	sem := make(chan struct{}, workers)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	okN, badN := 0, 0
+	okN, badN, stoppedN := 0, 0, 0
 	for i, cfg := range accounts {
 		wg.Add(1)
 		sem <- struct{}{}
 		label := accountLabel(cfg)
+		markAccount(opts.Reporter, label, StateQueued, "等待执行")
 		go func(i int, cfg map[string]any) {
 			defer wg.Done()
 			defer func() { <-sem }()
@@ -60,33 +71,53 @@ func runParallel(cli config.CLI, accounts []map[string]any, settings, ai map[str
 					mu.Unlock()
 				}
 			}()
-			ok := runAccount(cli, cfg, settings, ai, nonInteractive, runTS, i)
+			res := runAccount(ctx, cli, cfg, settings, ai, opts, runTS, i)
 			mu.Lock()
-			if ok {
+			switch res {
+			case resultOK:
 				okN++
-			} else {
+			case resultStopped:
+				stoppedN++
+			default:
 				badN++
 			}
 			mu.Unlock()
-			result := "失败"
-			if ok {
-				result = "成功"
-			}
-			logx.System().Infof("[账号 %d] %s 执行结束：%s", i+1, label, result)
+			logx.System().Infof("[账号 %d] %s 执行结束：%s", i+1, label, res.Text())
 		}(i, cfg)
 	}
 	wg.Wait()
-	logx.System().Infof("所有账号执行完成！成功: %d，失败: %d", okN, badN)
+	logx.System().Infof("所有账号执行完成！成功: %d，失败: %d，已停止: %d", okN, badN, stoppedN)
+	reportSummary(opts.Reporter, RunSummary{Success: okN, Failed: badN, Stopped: stoppedN})
 	return nil
 }
 
-func runAccount(cli config.CLI, account, settings, ai map[string]any, nonInteractive bool, runTS string, index int) (ok bool) {
+// runResult 是单账号的执行结果。
+type runResult int
+
+const (
+	resultFailed runResult = iota
+	resultOK
+	resultStopped
+)
+
+func (r runResult) Text() string {
+	switch r {
+	case resultOK:
+		return "成功"
+	case resultStopped:
+		return "已停止"
+	default:
+		return "失败"
+	}
+}
+
+func runAccount(ctx context.Context, cli config.CLI, account, settings, ai map[string]any, opts RunOptions, runTS string, index int) (result runResult) {
 	log := logx.System()
 	defer func() {
 		if r := recover(); r != nil {
 			log.Errorf("运行失败: %v", r)
 			fmt.Fprintf(os.Stderr, "%s", debug.Stack())
-			ok = false
+			result = resultFailed
 		}
 	}()
 	tenant := config.Stripped(account, "tenant_name")
@@ -110,7 +141,7 @@ func runAccount(cli config.CLI, account, settings, ai map[string]any, nonInterac
 	examMode := config.AsText(cliOrEnv("exam_mode", cli.ExamMode != nil, strPtr(cli.ExamMode), config.Get(account, settings, "exam_mode", "true")))
 	randomRaw := cliOrEnv("random_answer", cli.RandomAnswer != nil, strPtr(cli.RandomAnswer), config.Get(account, settings, "random_answer", true))
 	randomAnswer := config.AsBool(randomRaw)
-	if nonInteractive && !randomAnswer {
+	if !opts.canPrompt() && !randomAnswer {
 		log.Warning("无交互模式下强制启用随机作答（random_answer=true）")
 		randomAnswer = true
 	}
@@ -119,14 +150,14 @@ func runAccount(cli config.CLI, account, settings, ai map[string]any, nonInterac
 	videoSpeed, err := config.AsFloat(speedRaw)
 	if err != nil {
 		classify(log, err)
-		return false
+		return resultFailed
 	}
 	examQuestionTime := config.AsText(cliOrEnv("exam_question_time", cli.ExamQuestionTime != nil, strPtr(cli.ExamQuestionTime), config.Get(account, settings, "exam_question_time", "3,3")))
 	rateRaw := cliOrEnv("exam_submit_match_rate", cli.ExamSubmitMatchRate != nil, intPtr(cli.ExamSubmitMatchRate), config.Get(account, settings, "exam_submit_match_rate", 90))
 	examRate, err := config.AsInt(rateRaw)
 	if err != nil {
 		classify(log, err)
-		return false
+		return resultFailed
 	}
 	debug := accountDebug(cli, account, settings)
 	jupiterRaw := cliOrEnv("jupiter_fallback", cli.JupiterFallback != nil, strPtr(cli.JupiterFallback), config.Get(account, settings, "jupiter_fallback", false))
@@ -135,19 +166,30 @@ func runAccount(cli config.CLI, account, settings, ai map[string]any, nonInterac
 	remove, err := logx.AddAccountFile(name, paths.Join(paths.LogsDir, name, "weban-"+runTS+".log"))
 	if err != nil {
 		classify(log, err)
-		return false
+		return resultFailed
 	}
 	defer remove()
-
-	done, err := runClient(log, ai, tenant, username, password, userID, token, settings, debug, videoSpeed, jupiter, studyTime, studyMode, examMode, randomAnswer, examQuestionTime, examRate)
+	done, err := runClient(ctx, log, name, opts, ai, tenant, username, password, userID, token, settings, debug,
+		videoSpeed, jupiter, studyTime, studyMode, examMode, randomAnswer, examQuestionTime, examRate)
 	if err != nil {
 		classify(log, err)
-		return false
+		if errors.Is(err, context.Canceled) {
+			markAccount(opts.Reporter, name, StateStopped, "已手动停止")
+			return resultStopped
+		}
+		markAccount(opts.Reporter, name, StateFailed, err.Error())
+		return resultFailed
 	}
-	return done
+	if done {
+		markAccount(opts.Reporter, name, StateDone, "执行完成")
+		return resultOK
+	}
+	markAccount(opts.Reporter, name, StateFailed, "存在未完成项")
+	return resultFailed
 }
 
-func runClient(log *logx.Logger, ai map[string]any, tenant, username, password, userID, token string, settings map[string]any, debug bool, videoSpeed float64, jupiter bool, studyTime, studyMode, examMode string, randomAnswer bool, examQuestionTime string, examRate int) (bool, error) {
+func runClient(ctx context.Context, log *logx.Logger, name string, runOpts RunOptions, ai map[string]any, tenant, username, password, userID, token string, settings map[string]any, debug bool, videoSpeed float64, jupiter bool, studyTime, studyMode, examMode string, randomAnswer bool, examQuestionTime string, examRate int) (bool, error) {
+	markAccount(runOpts.Reporter, name, StateLogin, "正在登录")
 	opts := client.Options{
 		TenantName:      tenant,
 		Log:             log,
@@ -157,6 +199,15 @@ func runClient(log *logx.Logger, ai map[string]any, tenant, username, password, 
 		AI:              ai,
 		VideoSpeed:      videoSpeed,
 		JupiterFallback: jupiter,
+		Context:         ctx,
+		Prompter:        runOpts.Prompter,
+		NonInteractive:  !runOpts.canPrompt(),
+		OnPhase: func(phase string) {
+			markAccount(runOpts.Reporter, name, phase, "")
+		},
+		OnProgress: func(project string, done, need int) {
+			reportProgress(runOpts.Reporter, name, project, done, need)
+		},
 	}
 	if token != "" && userID != "" {
 		log.Infof("使用 Token 登录（%s）", tenant)
@@ -213,6 +264,10 @@ func withAnswerSync(fn func() error) error {
 
 func classify(log *logx.Logger, err error) {
 	if err == nil {
+		return
+	}
+	if errors.Is(err, context.Canceled) {
+		log.Warning("已手动停止")
 		return
 	}
 	var blocked *errs.AccountBlocked

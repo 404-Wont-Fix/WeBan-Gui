@@ -510,7 +510,7 @@ func (c *Client) handleApinext(userCourseID, courseID, userProjectID string, non
 	if finish == 2 {
 		c.log.Infof("apinext 发送中间步骤，共 %d 步", total)
 		for step := start; step <= total; step++ {
-			if err := sleepSec(apinextInterval.Seconds()); err != nil {
+			if err := c.sleepSec(apinextInterval.Seconds()); err != nil {
 				return "", err
 			}
 			if err := send(step, 2, fmt.Sprintf("%d/%d", step, total)); err != nil {
@@ -526,7 +526,7 @@ func (c *Client) handleApinext(userCourseID, courseID, userProjectID string, non
 	if step <= total {
 		return uniqueNo, nil
 	}
-	if err := sleepSec(apinextInterval.Seconds()); err != nil {
+	if err := c.sleepSec(apinextInterval.Seconds()); err != nil {
 		return "", err
 	}
 	if err := send(step, 1, fmt.Sprintf("完成标记 step=%d", step)); err != nil {

@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WeBan</title>
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="titlebar" id="titlebar">
+      <div class="traffic-spacer"></div>
+      <div class="title">
+        <span class="app-name">WeBan</span>
+        <span class="app-sub" id="app-sub"></span>
+      </div>
+      <div class="win-controls" id="win-controls" hidden>
+        <button class="win-btn" data-act="min" title="最小化"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
+        <button class="win-btn" data-act="max" title="最大化"><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1.5"/></svg></button>
+        <button class="win-btn close" data-act="close" title="关闭"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
+      </div>
+    </header>
+
+    <main class="main">
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <span>账号</span>
+          <span class="count" id="acc-count">0</span>
+        </div>
+        <ul class="acc-list" id="acc-list"></ul>
+        <button class="ghost" id="btn-logs">打开日志目录</button>
+      </aside>
+
+      <section class="content">
+        <div class="toolbar">
+          <div class="status-pill" id="status-pill"><span class="dot"></span><span id="status-text">空闲</span></div>
+          <div class="spacer"></div>
+          <button class="btn primary" id="btn-start">开始</button>
+          <button class="btn secondary" id="btn-stop" disabled>停止</button>
+          <button class="icon-btn" id="btn-settings" title="配置">⚙</button>
+          <button class="icon-btn" id="btn-theme" title="切换深浅色">◐</button>
+        </div>
+
+        <div class="card log-card">
+          <div class="card-head">
+            <span>实时日志</span>
+            <input class="filter" id="log-filter" placeholder="过滤…" />
+          </div>
+          <div class="logs" id="logs"></div>
+        </div>
+
+        <div class="card summary-card">
+          <div class="summary-line" id="summary">尚未运行</div>
+        </div>
+      </section>
+    </main>
+
+    <div class="drawer" id="drawer" hidden>
+      <div class="drawer-head">
+        <span>配置文件</span>
+        <button class="icon-btn" id="btn-drawer-close">✕</button>
+      </div>
+      <div class="drawer-path" id="config-path"></div>
+      <textarea id="config-text" spellcheck="false"></textarea>
+      <div class="drawer-foot">
+        <button class="btn secondary" id="btn-config-reload">重新读取</button>
+        <button class="btn primary" id="btn-config-save">保存</button>
+      </div>
+    </div>
+
+    <div class="sheet-backdrop" id="prompt" hidden>
+      <div class="sheet">
+        <div class="sheet-msg" id="prompt-msg"></div>
+        <img class="captcha" id="prompt-image" hidden alt="验证码" />
+        <input class="sheet-input" id="prompt-input" autocomplete="off" />
+        <div class="sheet-actions">
+          <button class="btn secondary" id="btn-prompt-skip">跳过</button>
+          <button class="btn primary" id="btn-prompt-ok">提交</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toasts" id="toasts"></div>
+  </div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

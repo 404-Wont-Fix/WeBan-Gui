@@ -1,0 +1,367 @@
+//go:build gui
+
+package gui
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
+	"sort"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"github.com/hangone/WeBan/internal/app"
+	"github.com/hangone/WeBan/internal/config"
+	"github.com/hangone/WeBan/internal/logx"
+	"github.com/hangone/WeBan/internal/paths"
+)
+
+type accountView struct {
+	Name   string `json:"name"`
+	School string `json:"school"`
+	State  string `json:"state"`
+	Detail string `json:"detail"`
+	Done   int    `json:"done"`
+	Need   int    `json:"need"`
+}
+
+type logEvent struct {
+	Time    string `json:"time"`
+	Level   string `json:"level"`
+	Account string `json:"account"`
+	Message string `json:"message"`
+}
+
+type promptEvent struct {
+	ID      string `json:"id"`
+	Message string `json:"message"`
+	Image   string `json:"image"`
+}
+
+type runEvent struct {
+	Running bool   `json:"running"`
+	Summary string `json:"summary"`
+	Error   string `json:"error"`
+}
+
+type configEvent struct {
+	Path string `json:"path"`
+	Text string `json:"text"`
+}
+
+type toastEvent struct {
+	Level   string `json:"level"`
+	Message string `json:"message"`
+}
+
+// Service 是绑定给前端的门面。
+type Service struct {
+	appMu sync.Mutex
+	app   *application.App
+
+	session *app.Session
+	cli     config.CLI
+
+	mu       sync.Mutex
+	accounts map[string]*accountView
+	order    []string
+	summary  string
+
+	promptSeq atomic.Int64
+	pending   sync.Map // id(string) -> chan string
+}
+
+func NewService(cli config.CLI) *Service {
+	return &Service{
+		session:  app.NewSession(),
+		cli:      cli,
+		accounts: map[string]*accountView{},
+	}
+}
+
+func (s *Service) attach(a *application.App) {
+	s.appMu.Lock()
+	s.app = a
+	s.appMu.Unlock()
+	s.registerEvents(a)
+}
+
+func (s *Service) emit(name string, payload any) {
+	s.appMu.Lock()
+	a := s.app
+	s.appMu.Unlock()
+	if a == nil {
+		return
+	}
+	a.Event.Emit(name, payload)
+}
+
+// ---------- Reporter ----------
+
+func (s *Service) Account(st app.AccountStatus) {
+	s.mu.Lock()
+	v := s.account(st.Name)
+	// 学校名取不到就留空，前端只显示账号名。
+	v.State = st.State
+	v.Detail = st.Detail
+	snapshot := s.snapshotLocked()
+	s.mu.Unlock()
+	s.emit("state:accounts", snapshot)
+}
+
+func (s *Service) Project(p app.Progress) {
+	s.mu.Lock()
+	v := s.account(p.Name)
+	v.Done, v.Need = p.Done, p.Need
+	snapshot := s.snapshotLocked()
+	s.mu.Unlock()
+	s.emit("state:accounts", snapshot)
+}
+
+func (s *Service) Summary(sum app.RunSummary) {
+	s.mu.Lock()
+	s.summary = fmt.Sprintf("成功 %d · 失败 %d · 已停止 %d", sum.Success, sum.Failed, sum.Stopped)
+	snapshot := s.snapshotLocked()
+	s.mu.Unlock()
+	s.emit("state:accounts", snapshot)
+}
+
+func (s *Service) account(name string) *accountView {
+	if v, ok := s.accounts[name]; ok {
+		return v
+	}
+	v := &accountView{Name: name, State: app.StateQueued}
+	s.accounts[name] = v
+	s.order = append(s.order, name)
+	sort.Strings(s.order)
+	return v
+}
+
+func (s *Service) snapshotLocked() []accountView {
+	out := make([]accountView, 0, len(s.order))
+	for _, name := range s.order {
+		out = append(out, *s.accounts[name])
+	}
+	return out
+}
+
+// ---------- Prompter ----------
+
+func (s *Service) Ask(ctx context.Context, message string) (string, error) {
+	return s.ask(ctx, message, "")
+}
+
+func (s *Service) AskImage(ctx context.Context, message string, image []byte) (string, error) {
+	encoded := ""
+	if len(image) > 0 {
+		encoded = "data:image/png;base64," + base64.StdEncoding.EncodeToString(image)
+	}
+	return s.ask(ctx, message, encoded)
+}
+
+func (s *Service) ask(ctx context.Context, message, image string) (string, error) {
+	id := fmt.Sprintf("p%d", s.promptSeq.Add(1))
+	reply := make(chan string, 1)
+	s.pending.Store(id, reply)
+	defer s.pending.Delete(id)
+	s.emit("state:prompt", promptEvent{ID: id, Message: message, Image: image})
+	select {
+	case v := <-reply:
+		return v, nil
+	case <-ctx.Done():
+		s.emit("state:prompt", promptEvent{})
+		return "", ctx.Err()
+	}
+}
+
+// ---------- 事件注册 ----------
+
+func (s *Service) registerEvents(a *application.App) {
+	a.Event.On("ui:ready", func(e *application.CustomEvent) {
+		s.preloadAccounts()
+		s.emitConfig()
+		s.emitRun(false, "")
+	})
+	a.Event.On("ui:start", func(e *application.CustomEvent) {
+		s.start()
+	})
+	a.Event.On("ui:stop", func(e *application.CustomEvent) {
+		s.stop()
+	})
+	a.Event.On("ui:prompt-answer", func(e *application.CustomEvent) {
+		data := asMap(e.Data)
+		id := asString(data["id"])
+		value := asString(data["value"])
+		if ch, ok := s.pending.Load(id); ok {
+			select {
+			case ch.(chan string) <- value:
+			default:
+			}
+		}
+	})
+	a.Event.On("ui:config-save", func(e *application.CustomEvent) {
+		text := asString(asMap(e.Data)["text"])
+		if err := config.ValidTOML(text); err != nil {
+			s.emit("toast", toastEvent{Level: "error", Message: "TOML 格式错误：" + err.Error()})
+			return
+		}
+		if err := os.WriteFile(paths.ConfigPath, []byte(text), 0o644); err != nil {
+			s.emit("toast", toastEvent{Level: "error", Message: "保存失败：" + err.Error()})
+			return
+		}
+		s.emit("toast", toastEvent{Level: "success", Message: "配置已保存"})
+		s.emitConfig()
+	})
+	a.Event.On("ui:open-logs", func(e *application.CustomEvent) {
+		openPath(paths.LogsDir)
+	})
+}
+
+func (s *Service) emitAccounts() {
+	s.mu.Lock()
+	snapshot := s.snapshotLocked()
+	s.mu.Unlock()
+	s.emit("state:accounts", snapshot)
+}
+
+// preloadAccounts 把配置文件里的账号先列出来（状态为排队）。
+func (s *Service) preloadAccounts() {
+	file, err := config.Load(paths.ConfigPath)
+	if err != nil {
+		s.emitAccounts()
+		return
+	}
+	s.mu.Lock()
+	for _, acc := range file.Account {
+		name := config.AsText(acc["username"])
+		if name == "" {
+			name = config.AsText(acc["user_id"])
+		}
+		if name == "" {
+			continue
+		}
+		view := s.account(name)
+		if school := config.AsText(acc["tenant_name"]); school != "" {
+			view.School = school
+		}
+		if view.State == "" {
+			view.State = app.StateQueued
+		}
+	}
+	snapshot := s.snapshotLocked()
+	s.mu.Unlock()
+	s.emit("state:accounts", snapshot)
+}
+
+func (s *Service) emitConfig() {
+	text, err := os.ReadFile(paths.ConfigPath)
+	if err != nil {
+		text = []byte{}
+	}
+	s.emit("data:config", configEvent{Path: paths.ConfigPath, Text: string(text)})
+}
+
+func (s *Service) emitRun(running bool, errText string) {
+	s.mu.Lock()
+	summary := s.summary
+	s.mu.Unlock()
+	s.emit("state:run", runEvent{Running: running, Summary: summary, Error: errText})
+}
+
+// ---------- 运行控制 ----------
+
+func (s *Service) start() {
+	if s.session.Running() {
+		return
+	}
+	s.mu.Lock()
+	s.accounts = map[string]*accountView{}
+	s.order = nil
+	s.summary = ""
+	s.mu.Unlock()
+	s.emitAccounts()
+
+	logx.SetConsole(false)
+	remove := logx.AddHook(func(e logx.Entry) {
+		s.emit("state:log", logEvent{
+			Time:    e.Time.Format("15:04:05"),
+			Level:   e.Level,
+			Account: e.Account,
+			Message: e.Message,
+		})
+	})
+	go func() {
+		defer remove()
+		s.emitRun(true, "")
+		opts := app.RunOptions{CLI: s.cli, AllowPrompts: true, Prompter: s, Reporter: s}
+		if err := s.session.Start(opts); err != nil {
+			s.emitRun(false, err.Error())
+			return
+		}
+		for s.session.Running() {
+			time.Sleep(300 * time.Millisecond)
+		}
+		errText := ""
+		if err := s.session.Err(); err != nil {
+			errText = err.Error()
+		}
+		s.emitAccounts()
+		s.emitRun(false, errText)
+	}()
+}
+
+func (s *Service) stop() {
+	if !s.session.Running() {
+		return
+	}
+	s.emit("toast", toastEvent{Level: "info", Message: "正在停止…"})
+	go func() {
+		if !s.session.Stop(8 * time.Second) {
+			s.emit("toast", toastEvent{Level: "warning", Message: "停止超时，请稍后重试"})
+			return
+		}
+		s.emitAccounts()
+		s.emitRun(false, "")
+	}()
+}
+
+// ---------- 辅助 ----------
+
+func asMap(v any) map[string]any {
+	if m, ok := v.(map[string]any); ok {
+		return m
+	}
+	return map[string]any{}
+}
+
+func asString(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	if v == nil {
+		return ""
+	}
+	return fmt.Sprint(v)
+}
+
+func openPath(path string) {
+	if path == "" {
+		return
+	}
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		cmd = exec.Command("explorer", path)
+	case "darwin":
+		cmd = exec.Command("open", path)
+	default:
+		cmd = exec.Command("xdg-open", path)
+	}
+	_ = cmd.Start()
+}

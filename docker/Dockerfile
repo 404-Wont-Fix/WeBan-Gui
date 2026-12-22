@@ -3,7 +3,7 @@
 #   server — 验证码服务 + Obscura
 #   all    — 两者放在同一容器，客户端调用本容器里的服务。默认目标，发布为 latest
 
-FROM --platform=$BUILDPLATFORM golang:1.24-bookworm AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS builder
 
 WORKDIR /src
 COPY go.mod go.sum ./

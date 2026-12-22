@@ -43,6 +43,9 @@ func (c *Client) RunProjectCycle(studyTime, studyMode, examMode string, randomAn
 		return nil
 	}
 	for _, project := range projects {
+		if err := c.canceled(); err != nil {
+			return err
+		}
 		name := valueString(getOr(project, "projectName", "未知项目"))
 		userProjectID := valueString(getOr(project, "userProjectId", ""))
 		c.log.Infof("===== 开始处理项目：%s =====", name)
@@ -51,11 +54,13 @@ func (c *Client) RunProjectCycle(studyTime, studyMode, examMode string, randomAn
 			continue
 		}
 		if study {
+			c.phase(PhaseStudy)
 			if err := c.RunStudy(studyTime, studyMode, project); err != nil {
 				return err
 			}
 		}
 		if exam {
+			c.phase(PhaseExam)
 			if err := c.RunExam(examMode, randomAnswer, examQuestionTime, examSubmitMatchRate, project); err != nil {
 				return err
 			}
@@ -164,6 +169,16 @@ func (c *Client) studyProject(task map[string]any, prefix, userProjectID string,
 	if jsonx.CodeOK(progress, true) {
 		progressData = jsonx.Map(progress["data"])
 	}
+	doneTotal, needTotal := 0, 0
+	for _, cat := range courseCategories {
+		if v, ok := progressData[cat.done]; ok && hasValue(v) {
+			doneTotal += jsonx.Int(v)
+		}
+		if v, ok := progressData[cat.need]; ok && hasValue(v) {
+			needTotal += jsonx.Int(v)
+		}
+	}
+	c.reportProgress(prefix, doneTotal, needTotal)
 	for _, cat := range courseCategories {
 		need := 0
 		if v, ok := progressData[cat.need]; ok && hasValue(v) {
@@ -233,6 +248,9 @@ func (c *Client) studyProject(task map[string]any, prefix, userProjectID string,
 				}
 				if !c.studyForce && jsonx.Int(getOr(courseItem, "finished", 0)) == 1 {
 					continue
+				}
+				if err := c.canceled(); err != nil {
+					return err
 				}
 				if err := c.learnCourse(courseItem, task, categoryPrefix, prefix, answers); err != nil {
 					return err
@@ -663,7 +681,9 @@ func (c *Client) studyOneCourse(courseItem, task map[string]any, categoryPrefix,
 						return false, err
 					}
 				}
-				time.Sleep(500 * time.Millisecond)
+				if err := c.sleepSec(0.5); err != nil {
+					return false, err
+				}
 			}
 		}
 	} else if len(questionData) > 0 {
@@ -707,7 +727,9 @@ func (c *Client) studyOneCourse(courseItem, task map[string]any, categoryPrefix,
 				if step > 30 {
 					step = 30
 				}
-				time.Sleep(time.Duration(step * float64(time.Second)))
+				if err := c.sleepSec(float64(step)); err != nil {
+					return false, err
+				}
 				remaining = deadline.Sub(time.Now()).Seconds()
 				if remaining < 0 {
 					remaining = 0
@@ -716,7 +738,7 @@ func (c *Client) studyOneCourse(courseItem, task map[string]any, categoryPrefix,
 					c.log.Infof("视频剩余 %s", formatDuration(remaining))
 				}
 			}
-		} else if err := sleepSec(remaining); err != nil {
+		} else if err := c.sleepSec(remaining); err != nil {
 			return false, err
 		}
 	}
@@ -748,7 +770,7 @@ func (c *Client) studyOneCourse(courseItem, task map[string]any, categoryPrefix,
 	}
 	if !finishFirst {
 		if finishDelay != 0 {
-			if err := sleepSec(finishDelay); err != nil {
+			if err := c.sleepSec(finishDelay); err != nil {
 				return false, err
 			}
 		}

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -27,6 +28,26 @@ import (
 	"github.com/hangone/WeBan/internal/version"
 )
 
+// RunOptions 描述一次运行。纯文本 CLI 只填 CLI 与 AllowPrompts，
+// GUI / TUI 额外提供 Prompter 与 Reporter。
+type RunOptions struct {
+	CLI          config.CLI
+	AllowPrompts bool
+	Prompter     client.Prompter
+	Reporter     Reporter
+}
+
+func (o RunOptions) canPrompt() bool {
+	return o.AllowPrompts || o.Prompter != nil
+}
+
+// terminalPrompt 只表示「可以直接读写终端」。GUI / TUI 提供了 Prompter，
+// 就不该再由底层流程去调 term.Ask，否则会和界面抢同一个终端。
+func (o RunOptions) terminalPrompt() bool {
+	return o.AllowPrompts && o.Prompter == nil
+}
+
+// Main 是纯文本命令行入口。
 func Main() {
 	cli, err := config.Parse(os.Args[1:])
 	if err != nil {
@@ -37,40 +58,61 @@ func Main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	applyDataDir(cli)
-	nonInteractive := cli.NonInteractive || term.NonInteractive()
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt)
+	interactive := !cli.NonInteractive && !term.NonInteractive()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sigs := make(chan os.Signal, 2)
+	signal.Notify(sigs, os.Interrupt)
 	go func() {
-		<-sig
-		fmt.Println("用户终止")
-		if !nonInteractive && !term.Active() {
-			_, _ = term.Ask("按回车键退出")
-		}
-		os.Exit(0)
+		<-sigs
+		cancel()
+		<-sigs
+		os.Exit(130)
 	}()
 	defer func() {
 		if r := recover(); r != nil {
 			fmt.Fprintf(os.Stderr, "运行失败: %v\n%s", r, debug.Stack())
 		}
-		if !nonInteractive {
-			_, _ = term.Ask("按回车键退出")
-		}
 	}()
-	if err := paths.Init(); err != nil {
-		fmt.Fprintf(os.Stderr, "运行失败: %s\n%s", err, debug.Stack())
-		return
+	err = Run(ctx, RunOptions{CLI: cli, AllowPrompts: interactive})
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			fmt.Println("用户终止")
+		} else {
+			logx.System().Errorf("运行失败: %s", err.Error())
+			fmt.Fprintf(os.Stderr, "%s", debug.Stack())
+		}
 	}
-	applyConfigPath(cli)
+	if interactive && !term.Active() {
+		_, _ = term.Ask("按回车键退出")
+	}
+}
+
+// Run 执行一次完整流程，返回 error 而不是直接退出进程。
+func Run(ctx context.Context, opts RunOptions) error {
+	if err := prepare(opts.CLI); err != nil {
+		return err
+	}
 	runTS := time.Now().Format("20060102-150405")
 	if err := logx.Init(paths.LogsDir, runTS); err != nil {
-		fmt.Fprintf(os.Stderr, "运行失败: %s\n%s", err, debug.Stack())
-		return
+		return err
 	}
-	if err := run(cli, nonInteractive, runTS); err != nil {
-		logx.System().Errorf("运行失败: %s", err.Error())
-		fmt.Fprintf(os.Stderr, "%s", debug.Stack())
+	return runPipeline(ctx, opts, runTS)
+}
+
+// Prepare 只做数据目录与配置路径初始化，供 GUI 在启动窗口前调用。
+func Prepare(cli config.CLI) error {
+	return prepare(cli)
+}
+
+// prepare 初始化数据目录与配置路径。
+func prepare(cli config.CLI) error {
+	applyDataDir(cli)
+	if err := paths.Init(); err != nil {
+		return err
 	}
+	applyConfigPath(cli)
+	return nil
 }
 
 func applyDataDir(cli config.CLI) {
@@ -106,7 +148,9 @@ func applyConfigPath(cli config.CLI) {
 	paths.ConfigPath = abs
 }
 
-func run(cli config.CLI, nonInteractive bool, runTS string) error {
+func runPipeline(ctx context.Context, opts RunOptions, runTS string) error {
+	cli := opts.CLI
+	nonInteractive := !opts.terminalPrompt()
 	log := logx.System()
 	ver := version.String()
 	log.Infof("程序启动，当前版本：%s", ver)
@@ -145,14 +189,14 @@ func run(cli config.CLI, nonInteractive bool, runTS string) error {
 				msg += " 或设置 WB_TENANT_NAME/WB_USERNAME/WB_PASSWORD"
 			}
 			log.Error(msg)
-			os.Exit(1)
+			return errors.New(msg)
 		}
 		log.Warning("未找到有效账号，请按提示输入账号信息")
 		for {
 			account, ok := promptAccount(log)
 			if !ok {
 				log.Error("输入被中断，退出")
-				os.Exit(1)
+				return errors.New("输入被中断")
 			}
 			user := config.AsText(account["username"])
 			plog := log.With(user)
@@ -209,7 +253,7 @@ func run(cli config.CLI, nonInteractive bool, runTS string) error {
 			valid = filterValid(file.Account)
 			if len(valid) == 0 {
 				log.Error("没有有效的账号配置")
-				os.Exit(1)
+				return errors.New("没有有效的账号配置")
 			}
 		}
 	}
@@ -235,7 +279,7 @@ func run(cli config.CLI, nonInteractive bool, runTS string) error {
 		}
 		parallel = !strings.EqualFold(strings.TrimSpace(choice), "n")
 	}
-	return runAccounts(cli, accounts, settings, ai, nonInteractive, runTS, workers, parallel)
+	return runAccounts(ctx, cli, accounts, settings, ai, opts, runTS, workers, parallel)
 }
 
 func loadAll(log *logx.Logger, nonInteractive bool, ver string) (config.File, error) {

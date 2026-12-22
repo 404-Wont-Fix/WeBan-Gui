@@ -101,7 +101,9 @@ func write(account, level, msg string) {
 	if account == "" {
 		account = "系统"
 	}
-	line := fmt.Sprintf("%s|%-7s|%s|%s\n", time.Now().Format("2006-01-02 15:04:05"), level, account, msg)
+	now := time.Now()
+	emitHooks(Entry{Time: now, Level: level, Account: account, Message: msg})
+	line := fmt.Sprintf("%s|%-7s|%s|%s\n", now.Format("2006-01-02 15:04:05"), level, account, msg)
 	mu.Lock()
 	list := make([]*sink, len(sinks))
 	copy(list, sinks)
@@ -111,6 +113,9 @@ func write(account, level, msg string) {
 			continue
 		}
 		if s.console {
+			if !consoleEnabled() {
+				continue
+			}
 			text := msg
 			if level == "DEBUG" {
 				text = strings.ReplaceAll(strings.ReplaceAll(msg, "\n", `\n`), "\r", `\r`)
@@ -118,7 +123,7 @@ func write(account, level, msg string) {
 					text = text[:2000]
 				}
 			}
-			term.WriteConsole(colorLine(time.Now(), level, account, text))
+			term.WriteConsole(colorLine(now, level, account, text))
 			continue
 		}
 		if s.file != nil {
