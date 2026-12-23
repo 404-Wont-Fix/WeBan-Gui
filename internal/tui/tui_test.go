@@ -76,4 +76,3 @@ func TestModelPromptFlow(t *testing.T) {
 		t.Fatal("pending prompt not cleared")
 	}
 }
-

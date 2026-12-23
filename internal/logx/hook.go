@@ -22,10 +22,10 @@ type hookItem struct {
 }
 
 var (
-	hooksMu  sync.RWMutex
-	hooks    []hookItem
-	hookSeq  int
-	console  = true
+	hooksMu sync.RWMutex
+	hooks   []hookItem
+	hookSeq int
+	console = true
 )
 
 // AddHook 注册日志订阅，返回取消函数。
