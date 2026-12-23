@@ -143,6 +143,12 @@ pwsh scripts/build-gui.ps1
 - `WeBan-windows-amd64.exe`
 - `WeBan-windows-arm64.exe`
 
+脚本默认使用 UPX 5.x 压缩（`--best --lzma`），压缩后 Windows 版约 5–6 MB；GitHub Actions 会自动下载 UPX 5.3.1，Linux 产物同样压缩。如果遇到杀毒软件误报或需要调试符号，可用 `-NoPack` 生成未压缩版本：
+
+```powershell
+pwsh scripts/build-gui.ps1 -NoPack
+```
+
 其他常用命令：
 
 ```bash

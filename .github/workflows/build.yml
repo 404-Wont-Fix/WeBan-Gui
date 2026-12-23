@@ -62,6 +62,20 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Install UPX
+        shell: bash
+        run: |
+          arch=$(uname -m)
+          case "$arch" in
+            x86_64) asset=upx-5.3.1-amd64_linux.tar.xz ;;
+            aarch64) asset=upx-5.3.1-arm64_linux.tar.xz ;;
+            *) echo "unsupported arch: $arch" >&2; exit 1 ;;
+          esac
+          curl -fsSL "https://github.com/upx/upx/releases/download/v5.3.1/${asset}" -o /tmp/upx.tar.xz
+          tar -xJf /tmp/upx.tar.xz -C /tmp
+          sudo install -m 0755 "/tmp/${asset%.tar.xz}/upx" /usr/local/bin/upx
+          upx --version | head -1
+
       - name: Build Linux executable
         shell: bash
         env:
@@ -80,6 +94,10 @@ jobs:
             -o "dist/$name" .
 
           echo "name=$name" >> "$GITHUB_ENV"
+
+      - name: Compress
+        shell: bash
+        run: upx --best --lzma "dist/${{ env.name }}"
 
       - name: Smoke test
         shell: bash
@@ -102,6 +120,17 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+
+      - name: Install UPX
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP\upx"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/upx/upx/releases/download/v5.3.1/upx-5.3.1-win64.zip" -OutFile "$dir\upx.zip"
+          Expand-Archive "$dir\upx.zip" -DestinationPath $dir -Force
+          $upx = Get-ChildItem $dir -Recurse -Filter upx.exe | Select-Object -First 1
+          $upx.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & $upx.FullName --version | Select-Object -First 1
 
       - name: Build unified Windows executable (GUI + TUI)
         shell: pwsh
