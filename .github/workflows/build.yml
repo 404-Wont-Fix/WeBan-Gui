@@ -163,13 +163,21 @@ jobs:
           set -eu
           ver="${GITHUB_REF#refs/tags/v}"
           cat > release.md <<EOF
-          WeBan ${ver}
+          ## WeBan ${ver}
 
-          附件：
-          - \`WeBan-windows-amd64.exe\` / \`WeBan-windows-arm64.exe\`：Windows 单文件，双击进入图形界面，终端运行进入 TUI。
-          - \`WeBan-linux-amd64\` / \`WeBan-linux-arm64\`：Linux 终端版本。
+          桌面端整合版：Windows 单文件同时包含 GUI 与 TUI。
 
-          程序内置配置模板、题库和验证码识别权重。
+          ### 下载
+          - \`WeBan-windows-amd64.exe\`：Windows 64 位，GUI + TUI
+          - \`WeBan-windows-arm64.exe\`：Windows ARM，GUI + TUI
+          - \`WeBan-linux-amd64\`：Linux 64 位，TUI
+          - \`WeBan-linux-arm64\`：Linux ARM，TUI
+
+          ### 说明
+          - Windows 双击进入图形界面，终端运行自动进入 TUI，也可用 \`--gui\` / \`--tui\` 指定。
+          - 配置保存在程序目录的 \`config.toml\`，首次运行会启动配置向导。
+          - 产物默认使用 UPX 压缩，可能触发少数杀毒软件误报；可用 \`-NoPack\` 自行构建未压缩版本。
+          - 本项目基于 [hangone/WeBan](https://github.com/hangone/WeBan)，原项目文档见 README.upstream.md。
           EOF
 
       - uses: actions/download-artifact@v8
@@ -183,4 +191,5 @@ jobs:
           prerelease: ${{ needs.version.outputs.prerelease == 'true' }}
           make_latest: ${{ needs.version.outputs.prerelease == 'true' && 'false' || 'true' }}
           body_path: release.md
+          generate_release_notes: true
           files: artifacts/*
