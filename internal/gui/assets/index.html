@@ -37,7 +37,7 @@
           <div class="spacer"></div>
           <button class="btn primary" id="btn-start">开始</button>
           <button class="btn secondary" id="btn-stop" disabled>停止</button>
-          <button class="icon-btn" id="btn-settings" title="配置">⚙</button>
+          <button class="icon-btn" id="btn-settings" title="设置">⚙</button>
           <button class="icon-btn" id="btn-theme" title="切换深浅色">◐</button>
         </div>
 
@@ -56,16 +56,233 @@
       </section>
     </main>
 
-    <div class="drawer" id="drawer" hidden>
-      <div class="drawer-head">
-        <span>配置文件</span>
-        <button class="icon-btn" id="btn-drawer-close">✕</button>
+    <div class="modal-backdrop" id="settings" hidden>
+      <div class="settings-panel">
+        <div class="settings-head">
+          <div class="settings-title">设置</div>
+          <button class="icon-btn" id="btn-settings-close" title="关闭">✕</button>
+        </div>
+        <div class="settings-body">
+          <nav class="settings-nav" id="settings-nav">
+            <button class="nav-item active" data-tab="account">账号</button>
+            <button class="nav-item" data-tab="study">学习</button>
+            <button class="nav-item" data-tab="exam">考试</button>
+            <button class="nav-item" data-tab="video">视频</button>
+            <button class="nav-item" data-tab="network">网络</button>
+            <button class="nav-item" data-tab="ai">AI</button>
+            <button class="nav-item" data-tab="advanced">高级</button>
+          </nav>
+          <div class="settings-content" id="settings-content">
+            <section class="tab-panel active" data-tab="account">
+              <div class="panel-head">
+                <span>账号</span>
+                <button class="btn secondary" id="btn-add-account">添加账号</button>
+              </div>
+              <p class="hint">学校全称需与登录页显示完全一致，可点击「验证」确认学校代码。</p>
+              <div class="account-rows" id="account-rows"></div>
+            </section>
+
+            <section class="tab-panel" data-tab="study">
+              <div class="panel-head"><span>学习</span></div>
+              <div class="form-grid">
+                <label class="field">
+                  <span>学习模式</span>
+                  <select id="studyMode">
+                    <option value="false">不学习</option>
+                    <option value="true">正常学习</option>
+                    <option value="force">强制学习</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>每门课学习时长（基础,随机上限 秒）</span>
+                  <input id="studyTime" placeholder="20,10" />
+                </label>
+              </div>
+              <label class="switch"><input type="checkbox" id="randomAnswer" /><span class="track"></span><span>题库外题目随机作答</span></label>
+              <label class="field narrow">
+                <span>多账号最大并发数</span>
+                <input id="maxWorkers" type="number" min="1" />
+              </label>
+            </section>
+
+            <section class="tab-panel" data-tab="exam">
+              <div class="panel-head"><span>考试</span></div>
+              <div class="form-grid">
+                <label class="field">
+                  <span>考试模式</span>
+                  <select id="examMode">
+                    <option value="false">不考试</option>
+                    <option value="true">正常考试</option>
+                    <option value="perfect">满分模式</option>
+                    <option value="force">强制考试</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>每道题等待时长（基础,随机上限 秒）</span>
+                  <input id="examQuestionTime" placeholder="3,3" />
+                </label>
+                <label class="field">
+                  <span>允许交卷的最低匹配率（%）</span>
+                  <input id="examSubmitMatchRate" type="number" min="0" max="100" />
+                </label>
+              </div>
+            </section>
+
+            <section class="tab-panel" data-tab="video">
+              <div class="panel-head"><span>视频</span></div>
+              <label class="field">
+                <span>视频课程倍速</span>
+                <select id="videoSpeed">
+                  <option value="0">0 - 不按视频时长等待</option>
+                  <option value="1">1 - 按实际时长等待</option>
+                  <option value="2">2 - 按一半时长等待（两倍速）</option>
+                </select>
+              </label>
+              <p class="hint">倍速越小越稳妥，新账号首门课建议使用 1。</p>
+            </section>
+
+            <section class="tab-panel" data-tab="network">
+              <div class="panel-head"><span>网络与验证码</span></div>
+              <div class="form-grid">
+                <label class="field">
+                  <span>浏览器可执行文件路径（可选）</span>
+                  <input id="browserPath" placeholder="留空自动探测" />
+                </label>
+                <label class="field">
+                  <span>CDP 主机（可选）</span>
+                  <input id="cdpHost" placeholder="127.0.0.1" />
+                </label>
+                <label class="field">
+                  <span>CDP 端口（可选）</span>
+                  <input id="cdpPort" type="number" min="0" max="65535" />
+                </label>
+                <label class="field">
+                  <span>验证码服务地址</span>
+                  <input id="captchaUrl" placeholder="http://127.0.0.1:8765" />
+                </label>
+                <label class="field">
+                  <span>验证码服务令牌</span>
+                  <input id="captchaToken" type="password" />
+                </label>
+              </div>
+              <label class="switch"><input type="checkbox" id="jupiterFallback" /><span class="track"></span><span>补发 jupiter 翻页轨迹</span></label>
+              <label class="switch"><input type="checkbox" id="debug" /><span class="track"></span><span>输出调试日志</span></label>
+            </section>
+
+            <section class="tab-panel" data-tab="ai">
+              <div class="panel-head"><span>AI 搜题</span></div>
+              <label class="switch"><input type="checkbox" id="aiEnable" /><span class="track"></span><span>题库无匹配时启用 AI 搜题</span></label>
+              <div class="form-grid">
+                <label class="field">
+                  <span>API 基础路径</span>
+                  <input id="aiBaseUrl" placeholder="https://..." />
+                </label>
+                <label class="field">
+                  <span>模型名称</span>
+                  <input id="aiModel" />
+                </label>
+                <label class="field">
+                  <span>API Key</span>
+                  <input id="aiApiKey" type="password" />
+                </label>
+                <label class="field">
+                  <span>超时时间（秒）</span>
+                  <input id="aiTimeout" type="number" min="0" />
+                </label>
+                <label class="field">
+                  <span>失败重试次数</span>
+                  <input id="aiMaxRetries" type="number" min="0" />
+                </label>
+              </div>
+            </section>
+
+            <section class="tab-panel" data-tab="advanced">
+              <div class="panel-head"><span>高级：原始 TOML</span></div>
+              <div class="drawer-path" id="config-path"></div>
+              <textarea id="config-text" spellcheck="false"></textarea>
+              <div class="drawer-foot">
+                <button class="btn secondary" id="btn-config-reload">重新读取</button>
+                <button class="btn primary" id="btn-config-save">保存 TOML</button>
+              </div>
+              <p class="hint">表单保存会重写配置文件并尽量保留未知键；账号级覆盖项建议在此维护。</p>
+            </section>
+          </div>
+        </div>
+        <div class="settings-foot">
+          <span class="settings-hint" id="settings-hint"></span>
+          <div class="spacer"></div>
+          <button class="btn secondary" id="btn-settings-cancel">取消</button>
+          <button class="btn primary" id="btn-settings-save">保存</button>
+        </div>
       </div>
-      <div class="drawer-path" id="config-path"></div>
-      <textarea id="config-text" spellcheck="false"></textarea>
-      <div class="drawer-foot">
-        <button class="btn secondary" id="btn-config-reload">重新读取</button>
-        <button class="btn primary" id="btn-config-save">保存</button>
+    </div>
+
+    <div class="modal-backdrop wizard-backdrop" id="wizard" hidden>
+      <div class="wizard-panel">
+        <div class="wizard-steps">
+          <span class="wizard-dot active"></span>
+          <span class="wizard-dot"></span>
+          <span class="wizard-dot"></span>
+        </div>
+
+        <section class="wizard-step active" data-step="0">
+          <div class="wizard-title">欢迎使用 WeBan</div>
+          <div class="wizard-desc">首次运行需要先完成基础配置。向导会引导你填写学校、账号和常用偏好，完成后即可开始学习；之后也可以随时在设置中修改。</div>
+        </section>
+
+        <section class="wizard-step" data-step="1">
+          <div class="wizard-title">账号信息</div>
+          <div class="wizard-desc">学校全称需要和登录页显示的名称完全一致。</div>
+          <div class="field">
+            <span>学校全称</span>
+            <div class="verify-row">
+              <input id="wz-tenant" placeholder="如：云南林业职业技术学院" />
+              <button class="btn secondary" id="btn-wz-verify">验证</button>
+            </div>
+            <span class="tenant-check" id="wz-tenant-check"></span>
+          </div>
+          <label class="field">
+            <span>用户名（学号）</span>
+            <input id="wz-username" />
+          </label>
+          <label class="field">
+            <span>密码（默认同用户名）</span>
+            <input id="wz-password" type="password" />
+          </label>
+        </section>
+
+        <section class="wizard-step" data-step="2">
+          <div class="wizard-title">学习偏好</div>
+          <div class="wizard-desc">这些选项之后可以在设置中调整。</div>
+          <div class="form-grid">
+            <label class="field">
+              <span>学习模式</span>
+              <select id="wz-study-mode">
+                <option value="false">不学习</option>
+                <option value="true">正常学习</option>
+                <option value="force">强制学习</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>考试模式</span>
+              <select id="wz-exam-mode">
+                <option value="false">不考试</option>
+                <option value="true">正常考试</option>
+                <option value="perfect">满分模式</option>
+                <option value="force">强制考试</option>
+              </select>
+            </label>
+          </div>
+          <label class="switch"><input type="checkbox" id="wz-random" /><span class="track"></span><span>题库外题目随机作答</span></label>
+          <label class="switch"><input type="checkbox" id="wz-ai" /><span class="track"></span><span>启用 AI 搜题</span></label>
+        </section>
+
+        <div class="wizard-foot">
+          <button class="ghost" id="btn-wizard-skip">跳过</button>
+          <div class="spacer"></div>
+          <button class="btn secondary" id="btn-wizard-prev">上一步</button>
+          <button class="btn primary" id="btn-wizard-next">下一步</button>
+        </div>
       </div>
     </div>
 

@@ -5,12 +5,14 @@ package gui
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -18,6 +20,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/hangone/WeBan/internal/app"
+	"github.com/hangone/WeBan/internal/client"
 	"github.com/hangone/WeBan/internal/config"
 	"github.com/hangone/WeBan/internal/logx"
 	"github.com/hangone/WeBan/internal/paths"
@@ -62,6 +65,23 @@ type toastEvent struct {
 	Message string `json:"message"`
 }
 
+type firstRunEvent struct {
+	FirstRun bool `json:"firstRun"`
+}
+
+type settingsSavedEvent struct {
+	OK      bool   `json:"ok"`
+	Message string `json:"message"`
+}
+
+type tenantResultEvent struct {
+	ID          string   `json:"id"`
+	OK          bool     `json:"ok"`
+	Code        string   `json:"code"`
+	Message     string   `json:"message"`
+	Suggestions []string `json:"suggestions"`
+}
+
 // Service 是绑定给前端的门面。
 type Service struct {
 	appMu sync.Mutex
@@ -69,6 +89,9 @@ type Service struct {
 
 	session *app.Session
 	cli     config.CLI
+
+	// firstRun 表示本次启动时还没释放 config.toml，用于自动弹出配置向导。
+	firstRun atomic.Bool
 
 	mu       sync.Mutex
 	accounts map[string]*accountView
@@ -82,12 +105,14 @@ type Service struct {
 	stopping atomic.Bool
 }
 
-func NewService(cli config.CLI) *Service {
-	return &Service{
+func NewService(cli config.CLI, firstRun bool) *Service {
+	s := &Service{
 		session:  app.NewSession(),
 		cli:      cli,
 		accounts: map[string]*accountView{},
 	}
+	s.firstRun.Store(firstRun)
+	return s
 }
 
 func (s *Service) attach(a *application.App) {
@@ -192,7 +217,9 @@ func (s *Service) registerEvents(a *application.App) {
 	a.Event.On("ui:ready", func(e *application.CustomEvent) {
 		s.preloadAccounts()
 		s.emitConfig()
+		s.emitSettings()
 		s.emitRun("")
+		s.emit("state:firstrun", firstRunEvent{FirstRun: s.firstRun.Load()})
 	})
 	a.Event.On("ui:start", func(e *application.CustomEvent) {
 		s.start()
@@ -211,6 +238,54 @@ func (s *Service) registerEvents(a *application.App) {
 			}
 		}
 	})
+	a.Event.On("ui:settings-save", func(e *application.CustomEvent) {
+		data := asMap(e.Data)
+		raw, ok := data["form"].(map[string]any)
+		if !ok {
+			s.emit("state:settings-saved", settingsSavedEvent{OK: false, Message: "设置数据无效"})
+			s.emit("toast", toastEvent{Level: "error", Message: "设置数据无效"})
+			return
+		}
+		if s.session.Running() {
+			s.emit("state:settings-saved", settingsSavedEvent{OK: false, Message: "请先停止任务再修改配置"})
+			s.emit("toast", toastEvent{Level: "warning", Message: "请先停止任务再修改配置"})
+			return
+		}
+		b, err := json.Marshal(raw)
+		if err != nil {
+			s.emit("state:settings-saved", settingsSavedEvent{OK: false, Message: "设置数据无效"})
+			s.emit("toast", toastEvent{Level: "error", Message: "设置数据无效"})
+			return
+		}
+		var form config.Form
+		if err := json.Unmarshal(b, &form); err != nil {
+			s.emit("state:settings-saved", settingsSavedEvent{OK: false, Message: "设置数据无效"})
+			s.emit("toast", toastEvent{Level: "error", Message: "设置数据无效"})
+			return
+		}
+		if err := form.Validate(); err != nil {
+			s.emit("state:settings-saved", settingsSavedEvent{OK: false, Message: err.Error()})
+			s.emit("toast", toastEvent{Level: "error", Message: err.Error()})
+			return
+		}
+		if err := config.SaveForm(paths.ConfigPath, form); err != nil {
+			s.emit("state:settings-saved", settingsSavedEvent{OK: false, Message: "保存失败：" + err.Error()})
+			s.emit("toast", toastEvent{Level: "error", Message: "保存失败：" + err.Error()})
+			return
+		}
+		s.firstRun.Store(false)
+		s.emitSettings()
+		s.emitConfig()
+		s.preloadAccounts()
+		s.emit("state:settings-saved", settingsSavedEvent{OK: true, Message: "配置已保存"})
+		s.emit("toast", toastEvent{Level: "success", Message: "配置已保存"})
+	})
+	a.Event.On("ui:tenant-verify", func(e *application.CustomEvent) {
+		data := asMap(e.Data)
+		id := asString(data["id"])
+		name := asString(data["tenantName"])
+		go s.verifyTenant(id, name)
+	})
 	a.Event.On("ui:config-save", func(e *application.CustomEvent) {
 		text := asString(asMap(e.Data)["text"])
 		if err := config.ValidTOML(text); err != nil {
@@ -221,8 +296,11 @@ func (s *Service) registerEvents(a *application.App) {
 			s.emit("toast", toastEvent{Level: "error", Message: "保存失败：" + err.Error()})
 			return
 		}
+		s.firstRun.Store(false)
 		s.emit("toast", toastEvent{Level: "success", Message: "配置已保存"})
 		s.emitConfig()
+		s.emitSettings()
+		s.preloadAccounts()
 	})
 	a.Event.On("ui:open-logs", func(e *application.CustomEvent) {
 		openPath(paths.LogsDir)
@@ -271,6 +349,44 @@ func (s *Service) emitConfig() {
 		text = []byte{}
 	}
 	s.emit("data:config", configEvent{Path: paths.ConfigPath, Text: string(text)})
+}
+
+func (s *Service) emitSettings() {
+	file, err := config.Load(paths.ConfigPath)
+	if err != nil {
+		file = config.File{}
+	}
+	s.emit("data:settings", config.FormFromFile(file))
+}
+
+// verifyTenant 在后台查询学校列表，确认学校全称对应的代码是否存在。
+func (s *Service) verifyTenant(id, name string) {
+	res := tenantResultEvent{ID: id}
+	if strings.TrimSpace(name) == "" {
+		res.Message = "请先填写学校全称"
+		s.emit("state:tenant-verified", res)
+		return
+	}
+	lookup, err := client.LookupTenant(name, s.cli.Debug)
+	if err != nil {
+		res.Message = "验证失败：" + err.Error()
+		s.emit("state:tenant-verified", res)
+		return
+	}
+	if lookup.Code != "" {
+		res.OK = true
+		res.Code = lookup.Code
+		res.Message = "学校验证通过，代码 " + lookup.Code
+		s.emit("state:tenant-verified", res)
+		return
+	}
+	res.Suggestions = lookup.Suggestions
+	if len(lookup.Suggestions) > 0 {
+		res.Message = "未找到完全匹配的学校，你可能想找：" + strings.Join(lookup.Suggestions, "、")
+	} else {
+		res.Message = "未找到该学校，请检查学校全称是否与登录页完全一致"
+	}
+	s.emit("state:tenant-verified", res)
 }
 
 func (s *Service) emitRun(errText string) {

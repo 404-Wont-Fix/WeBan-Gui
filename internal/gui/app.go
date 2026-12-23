@@ -6,11 +6,13 @@ package gui
 import (
 	"embed"
 	"fmt"
+	"os"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/hangone/WeBan/internal/app"
 	"github.com/hangone/WeBan/internal/config"
+	"github.com/hangone/WeBan/internal/paths"
 )
 
 //go:embed assets
@@ -21,11 +23,21 @@ func Run(cli config.CLI) error {
 	if err := app.Prepare(cli); err != nil {
 		return fmt.Errorf("初始化数据目录失败: %w", err)
 	}
-	// 首启释放配置文件，用户打开界面就能直接编辑，而不是等第一次运行后才生成。
-	if _, err := app.EnsureData(); err != nil {
+	// 首次运行判定：数据目录（默认程序目录）里还没有已释放的 config.toml。
+	// 先只建目录、不释放模板，保证向导完成前该文件始终不存在。
+	firstRun := false
+	if _, err := os.Stat(paths.ConfigPath); err != nil && os.IsNotExist(err) {
+		firstRun = true
+	}
+	if firstRun {
+		if err := app.EnsureDirs(); err != nil {
+			return fmt.Errorf("初始化数据目录失败: %w", err)
+		}
+	} else if _, err := app.EnsureData(); err != nil {
+		// 非首次运行释放/补齐目录，用户打开界面就能直接编辑。
 		return fmt.Errorf("初始化配置文件失败: %w", err)
 	}
-	svc := NewService(cli)
+	svc := NewService(cli, firstRun)
 	app := application.New(application.Options{
 		Name:        "WeBan",
 		Description: "WeBan 学习自动化",

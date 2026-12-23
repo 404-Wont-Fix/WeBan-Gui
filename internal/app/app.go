@@ -105,19 +105,28 @@ func Prepare(cli config.CLI) error {
 	return prepare(cli)
 }
 
-// EnsureData 为 GUI / TUI 准备可编辑的数据目录：首次运行时释放内置配置模板，
-// 并提前创建日志、题库目录，保证用户在点「开始」之前就能修改配置、查看日志。
-func EnsureData() (string, error) {
+// EnsureDirs 只创建日志、题库目录，供 GUI 判断首次运行时使用：
+// 此时不释放配置模板，保证「程序目录没有 config.toml」的判定仍然成立。
+func EnsureDirs() error {
 	if paths.ConfigPath == "" {
-		return "", errors.New("数据目录尚未初始化")
+		return errors.New("数据目录尚未初始化")
 	}
 	for _, dir := range []string{paths.LogsDir, paths.AnswerDir} {
 		if dir == "" {
 			continue
 		}
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return paths.ConfigPath, err
+			return err
 		}
+	}
+	return nil
+}
+
+// EnsureData 为 GUI / TUI 准备可编辑的数据目录：首次运行时释放内置配置模板，
+// 并提前创建日志、题库目录，保证用户在点「开始」之前就能修改配置、查看日志。
+func EnsureData() (string, error) {
+	if err := EnsureDirs(); err != nil {
+		return paths.ConfigPath, err
 	}
 	if _, err := os.Stat(paths.ConfigPath); err == nil {
 		return paths.ConfigPath, nil
