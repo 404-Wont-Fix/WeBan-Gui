@@ -37,6 +37,12 @@ func Run(cli config.CLI) error {
 		// 非首次运行释放/补齐目录，用户打开界面就能直接编辑。
 		return fmt.Errorf("初始化配置文件失败: %w", err)
 	}
+	// 默认隐藏控制台；只有配置里开启 debug 才显示并输出日志。
+	debug := false
+	if file, err := config.Load(paths.ConfigPath); err == nil {
+		debug = config.AsBool(config.Get(nil, file.Settings, "debug", false))
+	}
+	setConsoleVisible(debug)
 	svc := NewService(cli, firstRun)
 	app := application.New(application.Options{
 		Name:        "WeBan",

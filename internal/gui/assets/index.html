@@ -70,6 +70,7 @@
             <button class="nav-item" data-tab="video">视频</button>
             <button class="nav-item" data-tab="network">网络</button>
             <button class="nav-item" data-tab="ai">AI</button>
+            <button class="nav-item" data-tab="debug">调试</button>
             <button class="nav-item" data-tab="advanced">高级</button>
           </nav>
           <div class="settings-content" id="settings-content">
@@ -166,7 +167,6 @@
                 </label>
               </div>
               <label class="switch"><input type="checkbox" id="jupiterFallback" /><span class="track"></span><span>补发 jupiter 翻页轨迹</span></label>
-              <label class="switch"><input type="checkbox" id="debug" /><span class="track"></span><span>输出调试日志</span></label>
             </section>
 
             <section class="tab-panel" data-tab="ai">
@@ -194,6 +194,12 @@
                   <input id="aiMaxRetries" type="number" min="0" />
                 </label>
               </div>
+            </section>
+
+            <section class="tab-panel" data-tab="debug">
+              <div class="panel-head"><span>调试</span></div>
+              <label class="switch"><input type="checkbox" id="debug" /><span class="track"></span><span>开启调试模式</span></label>
+              <p class="hint">开启后会显示黑色终端窗口，并把调试日志写入本地 logs 目录；关闭时默认不显示终端、不保存日志，只在界面内显示运行信息。</p>
             </section>
 
             <section class="tab-panel" data-tab="advanced">

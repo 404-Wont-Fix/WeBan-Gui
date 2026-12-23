@@ -749,7 +749,6 @@ function bindEvents() {
     const data = e.data || {}
     el('config-path').textContent = data.path || ''
     el('config-text').value = data.text || ''
-    if (data.path) el('settings-hint').textContent = `配置文件：${data.path}`
   })
   Events.On('toast', (e) => toast(e.data || {}))
 }

@@ -48,6 +48,12 @@ func (l *Logger) Warningf(f string, a ...any) { l.Warning(fmt.Sprintf(f, a...)) 
 func (l *Logger) Errorf(f string, a ...any)   { l.Error(fmt.Sprintf(f, a...)) }
 
 func Init(logsDir, runTS string) error {
+	return InitWithOptions(logsDir, runTS, true)
+}
+
+// InitWithOptions 初始化日志。fileEnabled 为 false 时只保留内存 Hook，
+// 不创建日志文件，供 GUI 默认的“不保存日志”模式使用。
+func InitWithOptions(logsDir, runTS string, fileEnabled bool) error {
 	if err := os.MkdirAll(logsDir, 0o755); err != nil {
 		return err
 	}
@@ -60,6 +66,9 @@ func Init(logsDir, runTS string) error {
 	}
 	sinks = []*sink{{console: true}}
 	mu.Unlock()
+	if !fileEnabled {
+		return nil
+	}
 	f, err := os.OpenFile(filepath.Join(logsDir, "weban-"+runTS+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err

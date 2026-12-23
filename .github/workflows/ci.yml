@@ -33,6 +33,6 @@ jobs:
             exit 1
           fi
 
-      - run: go vet . ./internal/app ./internal/api ./internal/captcha ./internal/client ./internal/course ./internal/server ./internal/paths ./internal/version
+      - run: go vet . ./internal/app ./internal/api ./internal/captcha ./internal/client ./internal/config ./internal/course ./internal/logx ./internal/server ./internal/paths ./internal/tui ./internal/version
 
-      - run: go test -count=1 -timeout=30s . ./internal/app ./internal/api ./internal/captcha ./internal/client ./internal/course ./internal/server ./internal/paths ./internal/version
+      - run: go test -count=1 -timeout=30s . ./internal/app ./internal/api ./internal/captcha ./internal/client ./internal/config ./internal/course ./internal/logx ./internal/server ./internal/paths ./internal/tui ./internal/version

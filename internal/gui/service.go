@@ -403,6 +403,18 @@ func (s *Service) emitRun(errText string) {
 
 // ---------- 运行控制 ----------
 
+// debugEnabled 读取命令行与配置文件中的 debug 开关。
+func (s *Service) debugEnabled() bool {
+	if s.cli.Debug {
+		return true
+	}
+	file, err := config.Load(paths.ConfigPath)
+	if err != nil {
+		return false
+	}
+	return config.AsBool(config.Get(nil, file.Settings, "debug", false))
+}
+
 func (s *Service) start() {
 	if s.session.Running() || s.stopping.Load() {
 		return
@@ -414,7 +426,9 @@ func (s *Service) start() {
 	s.mu.Unlock()
 	s.emitAccounts()
 
-	logx.SetConsole(false)
+	debug := s.debugEnabled()
+	logx.SetConsole(debug)
+	setConsoleVisible(debug)
 	remove := logx.AddHook(func(e logx.Entry) {
 		s.emit("state:log", logEvent{
 			Time:    e.Time.Format("15:04:05"),
@@ -423,7 +437,7 @@ func (s *Service) start() {
 			Message: e.Message,
 		})
 	})
-	opts := app.RunOptions{CLI: s.cli, AllowPrompts: true, Prompter: s, Reporter: s}
+	opts := app.RunOptions{CLI: s.cli, AllowPrompts: true, Prompter: s, Reporter: s, FileLogs: &debug}
 	if err := s.session.Start(opts); err != nil {
 		remove()
 		s.stopping.Store(false)

@@ -35,10 +35,19 @@ type RunOptions struct {
 	AllowPrompts bool
 	Prompter     client.Prompter
 	Reporter     Reporter
+	// FileLogs 为 nil 时按旧行为写入本地日志；GUI 默认关闭，仅调试模式开启。
+	FileLogs *bool
 }
 
 func (o RunOptions) canPrompt() bool {
 	return o.AllowPrompts || o.Prompter != nil
+}
+
+func (o RunOptions) fileLogs() bool {
+	if o.FileLogs == nil {
+		return true
+	}
+	return *o.FileLogs
 }
 
 // terminalPrompt 只表示「可以直接读写终端」。GUI / TUI 提供了 Prompter，
@@ -94,7 +103,7 @@ func Run(ctx context.Context, opts RunOptions) error {
 		return err
 	}
 	runTS := time.Now().Format("20060102-150405")
-	if err := logx.Init(paths.LogsDir, runTS); err != nil {
+	if err := logx.InitWithOptions(paths.LogsDir, runTS, opts.fileLogs()); err != nil {
 		return err
 	}
 	return runPipeline(ctx, opts, runTS)

@@ -30,7 +30,10 @@ func Run() {
 		runInteractive(cli)
 		return
 	}
-	hideConsole()
+	// 只隐藏由双击创建的自有控制台，避免把用户所在终端窗口一起隐藏。
+	if wantGUIByConsole() {
+		hideConsole()
+	}
 	if err := gui.Run(cli); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		runInteractive(cli)

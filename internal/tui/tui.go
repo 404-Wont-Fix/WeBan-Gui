@@ -1,6 +1,7 @@
 // 交互约定（所有界面共用一套语义，避免歧义）：
 //
 //	enter   确认 / 主界面开始或停止任务
+//	s       打开设置页（仅在未运行时）
 //	esc     返回上一级；在主界面就是退出应用（有任务时先请求停止）
 //	ctrl+c  强制退出，任何输入状态下都立即生效，不等待收尾
 //	/       在主界面打开日志过滤
@@ -13,6 +14,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -153,6 +155,100 @@ type logLine struct {
 	message string
 }
 
+type settingKind int
+
+const (
+	settingText settingKind = iota
+	settingChoice
+	settingBool
+)
+
+// settingField 是 TUI 设置页的一项，值统一用字符串表示，保存时再校验。
+type settingField struct {
+	label   string
+	kind    settingKind
+	choices []string
+	secret  bool
+	get     func(*config.Form) string
+	set     func(*config.Form, string) error
+}
+
+func settingFields() []settingField {
+	text := func(fn func(*config.Form, string)) func(*config.Form, string) error {
+		return func(f *config.Form, v string) error { fn(f, v); return nil }
+	}
+	setInt := func(fn func(*config.Form, int)) func(*config.Form, string) error {
+		return func(f *config.Form, v string) error {
+			n, err := strconv.Atoi(strings.TrimSpace(v))
+			if err != nil {
+				return fmt.Errorf("请输入整数")
+			}
+			fn(f, n)
+			return nil
+		}
+	}
+	setFloat := func(fn func(*config.Form, float64)) func(*config.Form, string) error {
+		return func(f *config.Form, v string) error {
+			n, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+			if err != nil {
+				return fmt.Errorf("请输入数字")
+			}
+			fn(f, n)
+			return nil
+		}
+	}
+	speed := func(f *config.Form) string {
+		if f.VideoSpeed == float64(int(f.VideoSpeed)) {
+			return strconv.Itoa(int(f.VideoSpeed))
+		}
+		return strconv.FormatFloat(f.VideoSpeed, 'f', -1, 64)
+	}
+	return []settingField{
+		{label: "学习模式", kind: settingChoice, choices: []string{"false", "true", "force"},
+			get: func(f *config.Form) string { return f.StudyMode }, set: text(func(f *config.Form, v string) { f.StudyMode = v })},
+		{label: "考试模式", kind: settingChoice, choices: []string{"false", "true", "perfect", "force"},
+			get: func(f *config.Form) string { return f.ExamMode }, set: text(func(f *config.Form, v string) { f.ExamMode = v })},
+		{label: "题库外随机作答", kind: settingBool,
+			get: func(f *config.Form) string { return boolText(f.RandomAnswer) }, set: text(func(f *config.Form, v string) { f.RandomAnswer = config.Truthy(v) })},
+		{label: "学习时长（基础,上限）", get: func(f *config.Form) string { return f.StudyTime }, set: text(func(f *config.Form, v string) { f.StudyTime = v })},
+		{label: "视频倍速", kind: settingChoice, choices: []string{"0", "1", "2"},
+			get: speed, set: setFloat(func(f *config.Form, v float64) { f.VideoSpeed = v })},
+		{label: "考试答题时长（基础,上限）", get: func(f *config.Form) string { return f.ExamQuestionTime }, set: text(func(f *config.Form, v string) { f.ExamQuestionTime = v })},
+		{label: "最低交卷匹配率（%）", get: func(f *config.Form) string { return strconv.Itoa(f.ExamSubmitMatchRate) }, set: setInt(func(f *config.Form, v int) { f.ExamSubmitMatchRate = v })},
+		{label: "最大并发数", get: func(f *config.Form) string { return strconv.Itoa(f.MaxWorkers) }, set: setInt(func(f *config.Form, v int) { f.MaxWorkers = v })},
+		{label: "浏览器路径", get: func(f *config.Form) string { return f.BrowserPath }, set: text(func(f *config.Form, v string) { f.BrowserPath = v })},
+		{label: "CDP 主机", get: func(f *config.Form) string { return f.CDPHost }, set: text(func(f *config.Form, v string) { f.CDPHost = v })},
+		{label: "CDP 端口", get: func(f *config.Form) string { return strconv.Itoa(f.CDPPort) }, set: setInt(func(f *config.Form, v int) { f.CDPPort = v })},
+		{label: "验证码服务地址", get: func(f *config.Form) string { return f.CaptchaURL }, set: text(func(f *config.Form, v string) { f.CaptchaURL = v })},
+		{label: "验证码服务令牌", secret: true, get: func(f *config.Form) string { return f.CaptchaToken }, set: text(func(f *config.Form, v string) { f.CaptchaToken = v })},
+		{label: "jupiter 补发轨迹", kind: settingBool,
+			get: func(f *config.Form) string { return boolText(f.JupiterFallback) }, set: text(func(f *config.Form, v string) { f.JupiterFallback = config.Truthy(v) })},
+		{label: "调试模式", kind: settingBool,
+			get: func(f *config.Form) string { return boolText(f.Debug) }, set: text(func(f *config.Form, v string) { f.Debug = config.Truthy(v) })},
+		{label: "AI 搜题", kind: settingBool,
+			get: func(f *config.Form) string { return boolText(f.AI.Enable) }, set: text(func(f *config.Form, v string) { f.AI.Enable = config.Truthy(v) })},
+		{label: "AI 接口地址", get: func(f *config.Form) string { return f.AI.BaseURL }, set: text(func(f *config.Form, v string) { f.AI.BaseURL = v })},
+		{label: "AI API Key", secret: true, get: func(f *config.Form) string { return f.AI.APIKey }, set: text(func(f *config.Form, v string) { f.AI.APIKey = v })},
+		{label: "AI 模型", get: func(f *config.Form) string { return f.AI.Model }, set: text(func(f *config.Form, v string) { f.AI.Model = v })},
+		{label: "AI 超时（秒）", get: func(f *config.Form) string { return strconv.Itoa(f.AI.Timeout) }, set: setInt(func(f *config.Form, v int) { f.AI.Timeout = v })},
+		{label: "AI 重试次数", get: func(f *config.Form) string { return strconv.Itoa(f.AI.MaxRetries) }, set: setInt(func(f *config.Form, v int) { f.AI.MaxRetries = v })},
+	}
+}
+
+func boolText(v bool) string {
+	if v {
+		return "true"
+	}
+	return "false"
+}
+
+type settingsState struct {
+	form    config.Form
+	cursor  int
+	editing bool
+	status  string
+}
+
 type model struct {
 	rt       *Runtime
 	width    int
@@ -171,6 +267,9 @@ type model struct {
 	done     bool
 	errText  string
 	spin     spinner.Model
+	// settingsOn 表示当前显示设置页。
+	settingsOn bool
+	settings   settingsState
 	// forceQuit 表示用户按了 ctrl+c，退出时不再等待任务收尾。
 	forceQuit bool
 }
@@ -327,6 +426,10 @@ func (m *model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 
+	if m.settingsOn {
+		return m.handleSettingsKey(msg)
+	}
+
 	_, logH := m.logViewport()
 	switch msg.String() {
 	case "enter":
@@ -345,6 +448,12 @@ func (m *model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.offset = 0
 		m.logs = nil
 		go m.rt.start()
+		return m, nil
+	case "s", "S":
+		// 运行中不允许改配置，避免与当前任务不一致。
+		if !m.running {
+			m.openSettings()
+		}
 		return m, nil
 	case "/":
 		m.filterOn = true
@@ -373,6 +482,152 @@ func (m *model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	}
 	return m, nil
+}
+
+func (m *model) openSettings() {
+	file, err := config.Load(paths.ConfigPath)
+	if err != nil {
+		file = config.File{}
+	}
+	m.settings = settingsState{form: config.FormFromFile(file)}
+	m.settingsOn = true
+	m.input.Blur()
+	m.input.Reset()
+	m.input.EchoMode = textinput.EchoNormal
+	m.input.Placeholder = "输入后回车确认"
+}
+
+func (m *model) closeSettings() {
+	m.settingsOn = false
+	m.settings.editing = false
+	m.settings.status = ""
+	m.input.Blur()
+	m.input.Reset()
+	m.input.EchoMode = textinput.EchoNormal
+	m.input.Placeholder = "输入答案后回车"
+}
+
+func (m *model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	fields := settingFields()
+	if m.settings.editing {
+		switch msg.String() {
+		case "esc":
+			m.settings.editing = false
+			m.input.Blur()
+			m.input.EchoMode = textinput.EchoNormal
+			return m, nil
+		case "enter":
+			if m.settings.cursor < len(fields) {
+				if err := fields[m.settings.cursor].set(&m.settings.form, m.input.Value()); err != nil {
+					m.settings.status = "无效输入：" + err.Error()
+					return m, nil
+				}
+			}
+			m.settings.editing = false
+			m.input.Blur()
+			m.input.EchoMode = textinput.EchoNormal
+			m.settings.status = ""
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.input, cmd = m.input.Update(msg)
+		return m, cmd
+	}
+	switch msg.String() {
+	case "esc":
+		m.closeSettings()
+	case "ctrl+s":
+		m.saveSettings()
+	case "up", "k":
+		if m.settings.cursor > 0 {
+			m.settings.cursor--
+		}
+	case "down", "j":
+		if m.settings.cursor < len(fields)-1 {
+			m.settings.cursor++
+		}
+	case "pgup":
+		next := m.settings.cursor - 5
+		if next < 0 {
+			next = 0
+		}
+		m.settings.cursor = next
+	case "pgdown":
+		next := m.settings.cursor + 5
+		if next > len(fields)-1 {
+			next = len(fields) - 1
+		}
+		m.settings.cursor = next
+	case "enter", " ":
+		if m.settings.cursor >= len(fields) {
+			return m, nil
+		}
+		f := fields[m.settings.cursor]
+		if f.kind == settingText {
+			m.settings.editing = true
+			m.settings.status = ""
+			m.input.Reset()
+			m.input.SetValue(f.get(&m.settings.form))
+			m.input.CursorEnd()
+			m.input.EchoMode = textinput.EchoNormal
+			if f.secret {
+				m.input.EchoMode = textinput.EchoPassword
+			}
+			m.input.Placeholder = "输入后回车确认"
+			m.input.Focus()
+			return m, textinput.Blink
+		}
+		m.cycleSetting(f, 1)
+	case "left", "h":
+		if m.settings.cursor < len(fields) {
+			m.cycleSetting(fields[m.settings.cursor], -1)
+		}
+	case "right", "l":
+		if m.settings.cursor < len(fields) {
+			m.cycleSetting(fields[m.settings.cursor], 1)
+		}
+	}
+	return m, nil
+}
+
+func (m *model) cycleSetting(f settingField, dir int) {
+	choices := f.choices
+	if f.kind == settingBool {
+		choices = []string{"false", "true"}
+	}
+	if f.kind == settingText || len(choices) == 0 {
+		return
+	}
+	current := f.get(&m.settings.form)
+	index := 0
+	for i, choice := range choices {
+		if choice == current {
+			index = i
+			break
+		}
+	}
+	index = (index + dir + len(choices)) % len(choices)
+	_ = f.set(&m.settings.form, choices[index])
+	m.settings.status = ""
+}
+
+func (m *model) saveSettings() {
+	if err := m.settings.form.Validate(); err != nil {
+		m.settings.status = "校验失败：" + err.Error()
+		return
+	}
+	if err := config.SaveForm(paths.ConfigPath, m.settings.form); err != nil {
+		m.settings.status = "保存失败：" + err.Error()
+		return
+	}
+	m.settings.status = "已保存，重新开始后生效"
+	m.reloadAccounts()
+}
+
+func (m *model) reloadAccounts() {
+	m.accounts = map[string]*accountRow{}
+	m.order = nil
+	m.preloadAccounts()
 }
 
 func (m *model) scrollBy(delta int) {
@@ -426,6 +681,9 @@ func (m *model) logViewport() (width, height int) {
 }
 
 func (m *model) footerHeight() int {
+	if m.settingsOn {
+		return 1
+	}
 	if m.pending != nil {
 		return 5
 	}
@@ -566,6 +824,9 @@ func (m *model) renderHeader() []string {
 }
 
 func (m *model) statusText() string {
+	if m.settingsOn {
+		return stAccent.Render("◆") + " " + stAccent.Render("设置")
+	}
 	switch {
 	case m.running && m.stopping:
 		return stWarn.Render("●") + " " + stWarn.Render("停止中")
@@ -584,6 +845,9 @@ func (m *model) renderBody() []string {
 	if bodyH < 5 {
 		bodyH = 5
 	}
+	if m.settingsOn {
+		return m.renderSettings(m.width, bodyH)
+	}
 	if m.width >= 88 {
 		side := m.sideWidth()
 		left := m.renderAccounts(side, bodyH)
@@ -596,6 +860,59 @@ func (m *model) renderBody() []string {
 	out = append(out, side...)
 	out = append(out, logs...)
 	return out
+}
+
+func (m *model) renderSettings(w, h int) []string {
+	fields := settingFields()
+	inner := w - 4
+	contentH := h - 2
+	if contentH < 3 {
+		contentH = 3
+	}
+	statusLines := 0
+	if m.settings.status != "" {
+		statusLines = 1
+	}
+	listH := contentH - 1 - statusLines
+	if listH < 1 {
+		listH = 1
+	}
+	if m.settings.cursor >= len(fields) {
+		m.settings.cursor = len(fields) - 1
+	}
+	start := 0
+	if m.settings.cursor >= listH {
+		start = m.settings.cursor - listH + 1
+	}
+	note := fmt.Sprintf("账号 %d 个（账号编辑请用 GUI 或 config.toml）", len(m.settings.form.Accounts))
+	lines := []string{stMuted.Render(clip(note, inner))}
+	for i := start; i < len(fields) && i < start+listH; i++ {
+		f := fields[i]
+		value := f.get(&m.settings.form)
+		if m.settings.editing && i == m.settings.cursor {
+			value = m.input.View()
+		}
+		marker := "  "
+		labelStyle := stText
+		if i == m.settings.cursor {
+			marker = stAccent.Render("› ")
+			labelStyle = stAccent
+		}
+		label := padRight(clip(f.label, 28), 28)
+		line := marker + labelStyle.Render(label) + " " + stText.Render(clip(value, max(inner-36, 8)))
+		if f.kind != settingText {
+			hint := strings.Join(f.choices, "/")
+			if f.kind == settingBool {
+				hint = "true/false"
+			}
+			line += "  " + stMuted.Render("["+hint+"]")
+		}
+		lines = append(lines, clip(line, inner))
+	}
+	if m.settings.status != "" {
+		lines = append(lines, stWarn.Render(clip(m.settings.status, inner)))
+	}
+	return panelLines("设置", lines, w, h, stLabel)
 }
 
 func (m *model) renderAccounts(w, h int) []string {
@@ -829,6 +1146,12 @@ func (m *model) renderFooter() []string {
 			" " + stMuted.Render("enter 应用过滤 · esc 取消并返回 · ctrl+c 强制退出"),
 		}
 	}
+	if m.settingsOn {
+		if m.settings.editing {
+			return []string{"  " + stKey.Render("enter") + stMuted.Render(" 保存当前项   ") + stKey.Render("esc") + stMuted.Render(" 取消编辑   ") + stKey.Render("ctrl+c") + stMuted.Render(" 强制退出")}
+		}
+		return []string{"  " + keyHint("↑↓", "选择") + stMuted.Render("   ") + keyHint("enter", "编辑/切换") + stMuted.Render("   ") + keyHint("ctrl+s", "保存") + stMuted.Render("   ") + keyHint("esc", "返回") + stMuted.Render("   ") + keyHint("ctrl+c", "强制退出")}
+	}
 	if m.stopping {
 		return []string{"  " + stWarn.Render("正在停止…") + stMuted.Render("  等待当前步骤结束后自动收尾，") + stKey.Render("ctrl+c") + stMuted.Render(" 直接退出")}
 	}
@@ -836,9 +1159,9 @@ func (m *model) renderFooter() []string {
 	if m.running {
 		hints = []string{keyHint("enter", "停止"), keyHint("esc", "退出"), keyHint("/", "过滤"), keyHint("↑↓", "滚动")}
 	} else if m.done {
-		hints = []string{keyHint("enter", "重新开始"), keyHint("esc", "退出"), keyHint("/", "过滤"), keyHint("↑↓", "滚动"), keyHint("g/G", "首尾")}
+		hints = []string{keyHint("enter", "重新开始"), keyHint("s", "设置"), keyHint("esc", "退出"), keyHint("/", "过滤"), keyHint("↑↓", "滚动"), keyHint("g/G", "首尾")}
 	} else {
-		hints = []string{keyHint("enter", "开始"), keyHint("esc", "退出"), keyHint("/", "过滤"), keyHint("↑↓", "滚动")}
+		hints = []string{keyHint("enter", "开始"), keyHint("s", "设置"), keyHint("esc", "退出"), keyHint("/", "过滤"), keyHint("↑↓", "滚动")}
 	}
 	line := "  " + strings.Join(hints, stMuted.Render("   "))
 	if m.done && m.errText != "" {

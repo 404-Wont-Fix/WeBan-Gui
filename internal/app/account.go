@@ -163,12 +163,14 @@ func runAccount(ctx context.Context, cli config.CLI, account, settings, ai map[s
 	jupiterRaw := cliOrEnv("jupiter_fallback", cli.JupiterFallback != nil, strPtr(cli.JupiterFallback), config.Get(account, settings, "jupiter_fallback", false))
 	jupiter := jupiterOn(jupiterRaw)
 
-	remove, err := logx.AddAccountFile(name, paths.Join(paths.LogsDir, name, "weban-"+runTS+".log"))
+	remove, err := addAccountLog(opts, name, runTS)
 	if err != nil {
 		classify(log, err)
 		return resultFailed
 	}
-	defer remove()
+	if remove != nil {
+		defer remove()
+	}
 	done, err := runClient(ctx, log, name, opts, ai, tenant, username, password, userID, token, settings, debug,
 		videoSpeed, jupiter, studyTime, studyMode, examMode, randomAnswer, examQuestionTime, examRate)
 	if err != nil {
@@ -260,6 +262,14 @@ func withAnswerSync(fn func() error) error {
 	answerSync.Lock()
 	defer answerSync.Unlock()
 	return fn()
+}
+
+// addAccountLog 只在允许落盘日志时创建账号日志文件，默认 GUI 不产生任何日志文件。
+func addAccountLog(opts RunOptions, name, runTS string) (func(), error) {
+	if !opts.fileLogs() {
+		return nil, nil
+	}
+	return logx.AddAccountFile(name, paths.Join(paths.LogsDir, name, "weban-"+runTS+".log"))
 }
 
 func classify(log *logx.Logger, err error) {
