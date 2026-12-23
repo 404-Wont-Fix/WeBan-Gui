@@ -44,8 +44,8 @@ jobs:
           echo "app_version=${app_version}" >> "$GITHUB_OUTPUT"
           echo "产物版本：${app_version}"
 
-  build:
-    name: Build ${{ matrix.os }}
+  build-linux:
+    name: Build Linux ${{ matrix.os }}
     needs: version
     runs-on: ${{ matrix.os }}
     env:
@@ -62,20 +62,17 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Build executable
+      - name: Build Linux executable
         shell: bash
         env:
           APP_VERSION: ${{ needs.version.outputs.app_version }}
         run: |
-          os_name=$(echo "${{ runner.os }}" | tr '[:upper:]' '[:lower:]')
           arch=$(echo "${{ runner.arch }}" | tr '[:upper:]' '[:lower:]')
           case "$arch" in
             x64) arch=amd64 ;;
             arm64) arch=arm64 ;;
           esac
-          ext=""
-          [[ "$os_name" == "windows" ]] && ext=".exe"
-          name="WeBan-${os_name}-${arch}${ext}"
+          name="WeBan-linux-${arch}"
 
           mkdir -p dist
           go build -mod=readonly -trimpath \
@@ -87,17 +84,13 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.name }}
-          path: dist/${{ env.name }}*
+          path: dist/${{ env.name }}
           if-no-files-found: error
 
-  build-gui:
+  build-windows:
     name: Build Windows (GUI + TUI)
     needs: version
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest]
+    runs-on: windows-latest
 
     steps:
       - uses: actions/checkout@v6
@@ -107,7 +100,6 @@ jobs:
           go-version-file: go.mod
 
       - name: Build unified Windows executable (GUI + TUI)
-        if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/build-gui.ps1 -Version "${{ needs.version.outputs.app_version }}"
 
@@ -117,160 +109,28 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  docker:
-    name: Docker ${{ matrix.variant }} ${{ matrix.platform }}
-    needs: version
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [client, server, all]
-        platform: [linux/amd64, linux/arm64]
-        include:
-          - platform: linux/amd64
-            arch: amd64
-            runner: ubuntu-latest
-          - platform: linux/arm64
-            arch: arm64
-            runner: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: docker/setup-buildx-action@v4
-
-      - uses: docker/login-action@v4
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - uses: docker/build-push-action@v7
-        id: build
-        with:
-          context: .
-          file: docker/Dockerfile
-          target: ${{ matrix.variant }}
-          platforms: ${{ matrix.platform }}
-          build-args: |
-            APP_VERSION=${{ needs.version.outputs.app_version }}
-          outputs: type=image,name=${{ secrets.DOCKERHUB_USERNAME }}/weban,push-by-digest=true,name-canonical=true,push=true
-          provenance: false
-          cache-from: type=gha,scope=docker-${{ matrix.variant }}-${{ matrix.arch }}
-          cache-to: type=gha,scope=docker-${{ matrix.variant }}-${{ matrix.arch }},mode=max
-
-      - name: Export digest
-        run: echo "${{ steps.build.outputs.digest }}" > digest-${{ matrix.variant }}-${{ matrix.arch }}.txt
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: digest-${{ matrix.variant }}-${{ matrix.arch }}
-          path: digest-${{ matrix.variant }}-${{ matrix.arch }}.txt
-
-  docker-merge:
-    name: Docker merge ${{ matrix.variant }}
-    needs: [version, docker]
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - variant: client
-            tags: |
-              type=semver,pattern={{version}}-client
-              type=semver,pattern={{major}}.{{minor}}-client,enable=${{ needs.version.outputs.prerelease != 'true' }}
-              type=semver,pattern={{major}}-client,enable=${{ needs.version.outputs.prerelease != 'true' }}
-              type=raw,value=client,enable=${{ needs.version.outputs.prerelease != 'true' }}
-          - variant: server
-            tags: |
-              type=semver,pattern={{version}}-server
-              type=semver,pattern={{major}}.{{minor}}-server,enable=${{ needs.version.outputs.prerelease != 'true' }}
-              type=semver,pattern={{major}}-server,enable=${{ needs.version.outputs.prerelease != 'true' }}
-              type=raw,value=server,enable=${{ needs.version.outputs.prerelease != 'true' }}
-          - variant: all
-            tags: |
-              type=semver,pattern={{version}}
-              type=semver,pattern={{major}}.{{minor}},enable=${{ needs.version.outputs.prerelease != 'true' }}
-              type=semver,pattern={{major}},enable=${{ needs.version.outputs.prerelease != 'true' }}
-              type=raw,value=latest,enable=${{ needs.version.outputs.prerelease != 'true' }}
-              type=raw,value=all,enable=${{ needs.version.outputs.prerelease != 'true' }}
-    steps:
-      - uses: docker/login-action@v4
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - uses: docker/setup-buildx-action@v4
-
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: digest-${{ matrix.variant }}-*
-          path: digests
-          merge-multiple: true
-
-      - uses: docker/metadata-action@v6
-        id: meta
-        with:
-          images: ${{ secrets.DOCKERHUB_USERNAME }}/weban
-          flavor: |
-            latest=false
-          tags: ${{ matrix.tags }}
-
-      - name: Create manifest
-        env:
-          IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/weban
-          TAGS: ${{ steps.meta.outputs.tags }}
-          AMD64_DIGEST_FILE: digests/digest-${{ matrix.variant }}-amd64.txt
-          ARM64_DIGEST_FILE: digests/digest-${{ matrix.variant }}-arm64.txt
-        run: |
-          tag_args=()
-          for tag in $TAGS; do
-            tag_args+=("-t" "$tag")
-          done
-
-          docker buildx imagetools create "${tag_args[@]}" \
-            "$IMAGE@$(< "$AMD64_DIGEST_FILE")" \
-            "$IMAGE@$(< "$ARM64_DIGEST_FILE")"
-
   release:
     name: Release
     permissions:
       contents: write
-    needs: [version, build, build-gui, docker, docker-merge]
+    needs: [version, build-linux, build-windows]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
 
-      - uses: docker/setup-buildx-action@v4
-
-      - uses: docker/login-action@v4
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
       - name: Write release notes
-        env:
-          IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/weban
         run: |
           set -eu
           ver="${GITHUB_REF#refs/tags/v}"
-          for tag in "$ver" "$ver-server" "$ver-client"; do
-            docker buildx imagetools inspect "$IMAGE:$tag" > "inspect-$tag.txt"
-            grep -q 'linux/amd64' "inspect-$tag.txt"
-            grep -q 'linux/arm64' "inspect-$tag.txt"
-          done
           cat > release.md <<EOF
-          客户端、服务端和验证码识别使用 Go，程序内置配置模板、题库和识别权重。
+          WeBan ${ver}
 
-          \`${ver}\`、\`${ver}-server\`、\`${ver}-client\` 都包含 linux/amd64 和 linux/arm64。前两者内置 Obscura，\`${ver}-client\` 没有浏览器。
+          附件：
+          - \`WeBan-windows-amd64.exe\` / \`WeBan-windows-arm64.exe\`：Windows 单文件，双击进入图形界面，终端运行进入 TUI。
+          - \`WeBan-linux-amd64\` / \`WeBan-linux-arm64\`：Linux 终端版本。
 
-          \`\`\`
-          docker pull ${IMAGE}:${ver}
-          docker pull ${IMAGE}:${ver}-server
-          docker pull ${IMAGE}:${ver}-client
-          \`\`\`
-
-          附件是 Windows 和 Linux 的客户端程序（amd64 / arm64）。
-          Windows 版为单文件，双击进入图形界面，终端运行自动进入 TUI；Linux 版为终端版本。
+          程序内置配置模板、题库和验证码识别权重。
           EOF
 
       - uses: actions/download-artifact@v8
