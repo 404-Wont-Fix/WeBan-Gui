@@ -77,9 +77,8 @@ WeBan 学习自动化（多账号，可按项目交替学习+考试）
 options:
   -h, --help            show this help message and exit
   --config PATH         配置文件路径（默认: 程序目录/config.toml）
-  --data-dir PATH       数据目录：config.toml、logs、answer 都放在此目录下 （适合 Docker
-                        挂载持久化，如 docker run -v ./data:/app/data -e
-                        WB_DATA_DIR=/app/data）
+  --data-dir PATH       数据目录：config.toml、logs、answer 都放在此目录下
+                        （适合便携式运行，默认使用程序目录）
   --non-interactive     无交互模式：所有输入使用默认值，不打开编辑器，末尾不等待回车
   --study-mode {false,true,force}
                         学习模式（覆盖配置文件）
