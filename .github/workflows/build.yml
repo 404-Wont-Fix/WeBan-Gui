@@ -81,6 +81,10 @@ jobs:
 
           echo "name=$name" >> "$GITHUB_ENV"
 
+      - name: Smoke test
+        shell: bash
+        run: ./dist/${{ env.name }} --help > /dev/null
+
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.name }}
@@ -102,6 +106,12 @@ jobs:
       - name: Build unified Windows executable (GUI + TUI)
         shell: pwsh
         run: ./scripts/build-gui.ps1 -Version "${{ needs.version.outputs.app_version }}"
+
+      - name: Smoke test (amd64)
+        shell: pwsh
+        run: |
+          & "dist/WeBan-windows-amd64.exe" --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "WeBan-windows-amd64.exe 启动失败" }
 
       - uses: actions/upload-artifact@v7
         with:
