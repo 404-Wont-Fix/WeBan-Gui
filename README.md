@@ -12,7 +12,7 @@
 - **学校校验**：填写学校全称后可点「验证」，通过学校列表接口确认学校代码是否存在。
 - **TUI 设置页**：终端界面按 `s` 打开键盘可操作的设置页，可直接修改常用配置并保存。
 - **调试模式**：默认不显示控制台、不保存日志；开启后才显示终端并把调试日志写入本地。
-- **Windows / Linux 多架构构建**：Windows 提供 amd64（64 位）和 arm64 图形版；Linux 提供 amd64 和 arm64。
+- **Windows / Linux 多架构构建**：Windows 提供 amd64 / arm64 单文件（同时含 GUI 与 TUI），Linux 提供 amd64 / arm64。
 
 ## 与原项目的关系
 
@@ -47,21 +47,23 @@ TUI 设置页（按 `s` 打开，方向键选择、回车编辑、`ctrl+s` 保�
 
 ## 下载与运行
 
-从本项目的 Releases 下载对应系统程序。Windows 图形界面提供两个架构：
+从本项目的 Releases 下载对应系统程序。一个可执行文件同时包含图形界面与终端界面，按启动方式自动选择，也可以手动指定：
 
 | 文件 | 适用 |
 | --- | --- |
-| `WeBan-gui-windows-amd64.exe` | Windows 64 位（Intel/AMD） |
-| `WeBan-gui-windows-arm64.exe` | Windows on ARM |
+| `WeBan-windows-amd64.exe` | Windows 64 位（Intel/AMD），GUI + TUI |
+| `WeBan-windows-arm64.exe` | Windows on ARM，GUI + TUI |
+| `WeBan-linux-amd64` | Linux amd64，TUI |
+| `WeBan-linux-arm64` | Linux arm64，TUI |
 
-Linux 发布 amd64 / arm64 命令行版本。
+文件名按 `WeBan-<系统>-<架构>` 规范命名，不再额外添加 GUI/TUI 后缀，因为同一个 Windows 程序两种界面都支持。
 
 双击即可打开图形界面。同一个程序按启动方式自动选择界面：
 
 ```bash
-WeBan-gui-windows-amd64.exe --gui    # 强制图形界面
-WeBan-gui-windows-amd64.exe --tui    # 强制终端界面
-WeBan-gui-windows-amd64.exe --cli    # 强制纯文本输出
+WeBan-windows-amd64.exe --gui    # 强制图形界面
+WeBan-windows-amd64.exe --tui    # 强制终端界面
+WeBan-windows-amd64.exe --cli    # 强制纯文本输出
 ```
 
 也可以设置环境变量 `WB_GUI=1` / `WB_GUI=0`。
@@ -92,9 +94,9 @@ TUI 在主界面按 `s` 打开设置页：`↑↓` 选择，`enter` 编辑或切
 
 ## 调试模式
 
-- **默认**：GUI 不弹出黑色控制台窗口，也不创建/写入日志文件；运行信息只显示在界面日志面板中。
-- **开启设置 → 调试 → 开启调试模式**后：会显示控制台窗口，并把主日志和账号日志写入 `logs/` 目录，同时输出更详细的请求/响应日志。
-- 调试开关保存在 `config.toml` 的 `debug` 项，下一次点击「开始」时生效。
+- **默认**：GUI 不弹出黑色控制台窗口，也不创建 `logs/` 目录、不写入任何日志文件；运行信息只显示在界面日志面板中。
+- **开启设置 → 调试 → 开启调试模式并保存**后：下一次点击「开始」会重新分配控制台窗口，并把主日志和账号日志写入 `logs/` 目录，同时输出更详细的请求/响应日志。
+- 调试开关保存在 `config.toml` 的 `debug` 项，保存设置后生效。
 
 ## 配置文件
 
@@ -130,7 +132,7 @@ password = ""
 
 ## 构建
 
-需要 Go 1.26 或更新版本。Windows 图形界面双架构构建：
+需要 Go 1.26 或更新版本。Windows 单文件（GUI + TUI）双架构构建：
 
 ```powershell
 pwsh scripts/build-gui.ps1
@@ -138,8 +140,8 @@ pwsh scripts/build-gui.ps1
 
 产物位于 `dist/`：
 
-- `WeBan-gui-windows-amd64.exe`
-- `WeBan-gui-windows-arm64.exe`
+- `WeBan-windows-amd64.exe`
+- `WeBan-windows-arm64.exe`
 
 其他常用命令：
 
@@ -153,7 +155,7 @@ go build -tags gui .           # 本机图形界面
 GitHub Actions：
 
 - 推送到 `main` 会运行 CI（格式、vet、单测）。
-- 推送 `v*` 标签或手动触发 `Build and Release` 会构建 Windows（amd64 / arm64 图形版）和 Linux（amd64 / arm64），并在标签构建时上传到 GitHub Releases。macOS 不在自动化构建范围内。
+- 推送 `v*` 标签或手动触发 `Build and Release` 会构建 Windows（amd64 / arm64 单文件，GUI + TUI）和 Linux（amd64 / arm64，TUI），并在标签构建时上传到 GitHub Releases。macOS 不在自动化构建范围内，也不提供 32 位产物。
 
 发布示例：
 

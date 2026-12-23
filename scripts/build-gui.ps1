@@ -37,7 +37,7 @@ if ($Pack) {
 
 foreach ($target in $targets) {
     $env:GOARCH = $target.GOARCH
-    $out = Join-Path $OutDir "WeBan-gui-windows-$($target.Name).exe"
+    $out = Join-Path $OutDir "WeBan-windows-$($target.Name).exe"
     Write-Host "构建 $out (版本 $Version, GOARCH=$($target.GOARCH))"
     & go build -tags "gui production" -trimpath -ldflags $ldflags -o $out .
     if ($LASTEXITCODE -ne 0) { throw "go build 失败：$($target.GOARCH)" }

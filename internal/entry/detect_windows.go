@@ -9,13 +9,9 @@ import (
 
 var (
 	kernel32                  = syscall.NewLazyDLL("kernel32.dll")
-	user32                    = syscall.NewLazyDLL("user32.dll")
 	procGetConsoleProcessList = kernel32.NewProc("GetConsoleProcessList")
-	procGetConsoleWindow      = kernel32.NewProc("GetConsoleWindow")
-	procShowWindow            = user32.NewProc("ShowWindow")
+	procFreeConsole           = kernel32.NewProc("FreeConsole")
 )
-
-const swHide = 0
 
 // wantGUIByConsole 判断控制台是不是程序自己新建的：
 // 双击时 Explorer 启动控制台子系统程序会新建一个只属于自己的控制台（数量为 1），
@@ -33,11 +29,8 @@ func consoleProcessCount() int {
 	return int(n)
 }
 
-// hideConsole 隐藏控制台窗口，GUI 模式下避免黑色窗口残留。
+// hideConsole 释放程序自建的控制台，避免 GUI 启动时残留黑色终端窗口。
+// 不能只 ShowWindow：窗口仍在任务栏/进程中，且调试模式重新分配时容易冲突。
 func hideConsole() {
-	hwnd, _, _ := procGetConsoleWindow.Call()
-	if hwnd == 0 {
-		return
-	}
-	procShowWindow.Call(hwnd, swHide)
+	procFreeConsole.Call()
 }

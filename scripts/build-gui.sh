@@ -56,10 +56,10 @@ PLIST
     echo "Linux 暂不提供图形界面，构建纯 CLI。"
     arch="$(uname -m)"
     [ "$arch" = "x86_64" ] && arch="amd64" || arch="arm64"
-    CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags" -o "$outdir/WeBan-gui-linux-$arch" .
+    CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags" -o "$outdir/WeBan-linux-$arch" .
     if [ "${PACK:-0}" = "1" ] && command -v upx >/dev/null 2>&1; then
-      upx --best --lzma "$outdir/WeBan-gui-linux-$arch" >/dev/null
+      upx --best --lzma "$outdir/WeBan-linux-$arch" >/dev/null
     fi
-    echo "完成：$outdir/WeBan-gui-linux-$arch"
+    echo "完成：$outdir/WeBan-linux-$arch"
     ;;
 esac

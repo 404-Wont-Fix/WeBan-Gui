@@ -165,10 +165,11 @@ func TestEnsureDataReleasesTemplate(t *testing.T) {
 	if err != nil || !strings.Contains(string(data), `study_mode = "force"`) {
 		t.Fatalf("released config = %q, err = %v", string(data), err)
 	}
-	for _, d := range []string{paths.LogsDir, paths.AnswerDir} {
-		if info, err := os.Stat(d); err != nil || !info.IsDir() {
-			t.Fatalf("目录未创建：%s (err=%v)", d, err)
-		}
+	if info, err := os.Stat(paths.AnswerDir); err != nil || !info.IsDir() {
+		t.Fatalf("题库目录未创建：%s (err=%v)", paths.AnswerDir, err)
+	}
+	if _, err := os.Stat(paths.LogsDir); !os.IsNotExist(err) {
+		t.Fatalf("默认不应创建日志目录：%s (err=%v)", paths.LogsDir, err)
 	}
 
 	if err := os.WriteFile(paths.ConfigPath, []byte("# 用户改动\n"), 0o644); err != nil {

@@ -303,6 +303,10 @@ func (s *Service) registerEvents(a *application.App) {
 		s.preloadAccounts()
 	})
 	a.Event.On("ui:open-logs", func(e *application.CustomEvent) {
+		// 默认不创建日志目录；用户主动打开时再创建，避免空目录。
+		if paths.LogsDir != "" {
+			_ = os.MkdirAll(paths.LogsDir, 0o755)
+		}
 		openPath(paths.LogsDir)
 	})
 }

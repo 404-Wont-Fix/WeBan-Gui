@@ -54,10 +54,12 @@ func Init(logsDir, runTS string) error {
 // InitWithOptions 初始化日志。fileEnabled 为 false 时只保留内存 Hook，
 // 不创建日志文件，供 GUI 默认的“不保存日志”模式使用。
 func InitWithOptions(logsDir, runTS string, fileEnabled bool) error {
-	if err := os.MkdirAll(logsDir, 0o755); err != nil {
-		return err
+	if fileEnabled {
+		if err := os.MkdirAll(logsDir, 0o755); err != nil {
+			return err
+		}
+		cleanOld(logsDir)
 	}
-	cleanOld(logsDir)
 	mu.Lock()
 	for _, s := range sinks {
 		if s.file != nil {

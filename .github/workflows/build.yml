@@ -53,7 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm]
+        os: [ubuntu-latest, ubuntu-24.04-arm]
 
     steps:
       - uses: actions/checkout@v6
@@ -69,6 +69,10 @@ jobs:
         run: |
           os_name=$(echo "${{ runner.os }}" | tr '[:upper:]' '[:lower:]')
           arch=$(echo "${{ runner.arch }}" | tr '[:upper:]' '[:lower:]')
+          case "$arch" in
+            x64) arch=amd64 ;;
+            arm64) arch=arm64 ;;
+          esac
           ext=""
           [[ "$os_name" == "windows" ]] && ext=".exe"
           name="WeBan-${os_name}-${arch}${ext}"
@@ -87,7 +91,7 @@ jobs:
           if-no-files-found: error
 
   build-gui:
-    name: Build GUI ${{ matrix.os }}
+    name: Build Windows (GUI + TUI)
     needs: version
     runs-on: ${{ matrix.os }}
     strategy:
@@ -102,14 +106,14 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Build GUI (Windows)
+      - name: Build unified Windows executable (GUI + TUI)
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/build-gui.ps1 -Version "${{ needs.version.outputs.app_version }}"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: WeBan-gui-${{ matrix.os }}
+          name: WeBan-windows
           path: dist/*
           if-no-files-found: error
 
@@ -266,6 +270,7 @@ jobs:
           \`\`\`
 
           附件是 Windows 和 Linux 的客户端程序（amd64 / arm64）。
+          Windows 版为单文件，双击进入图形界面，终端运行自动进入 TUI；Linux 版为终端版本。
           EOF
 
       - uses: actions/download-artifact@v8

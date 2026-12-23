@@ -37,6 +37,16 @@ func Active() bool {
 	return active
 }
 
+// SetStdout 在重新分配控制台后替换输出目标，供调试模式使用。
+func SetStdout(w io.Writer) {
+	if w == nil {
+		return
+	}
+	mu.Lock()
+	stdout = w
+	mu.Unlock()
+}
+
 // WriteConsole 在提示期间把日志先存起来，行中则先补换行。
 func WriteConsole(text string) {
 	mu.Lock()
