@@ -32,8 +32,8 @@ debug = false
 # captcha_token = ""
 
 [ai]
-# 题库无匹配时是否启用 AI 搜题
-enable = true
+# 题库无匹配时是否启用 AI 搜题（默认关闭）
+enable = false
 # OpenAI 兼容接口基础路径
 base_url = "https://opencode.ai/zen/v1"
 api_key = ""

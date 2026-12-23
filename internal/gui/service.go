@@ -222,7 +222,7 @@ func (s *Service) registerEvents(a *application.App) {
 		s.emit("state:firstrun", firstRunEvent{FirstRun: s.firstRun.Load()})
 	})
 	a.Event.On("ui:start", func(e *application.CustomEvent) {
-		s.start()
+		s.start(asStrings(asMap(e.Data)["accounts"]))
 	})
 	a.Event.On("ui:stop", func(e *application.CustomEvent) {
 		s.stop()
@@ -318,14 +318,19 @@ func (s *Service) emitAccounts() {
 	s.emit("state:accounts", snapshot)
 }
 
-// preloadAccounts 把配置文件里的账号先列出来（状态为排队）。
+// preloadAccounts 按配置文件重建账号列表（状态为排队）。
+// 每次重建都会移除已删除的账号，同时保留仍在配置里的账号运行状态。
 func (s *Service) preloadAccounts() {
 	file, err := config.Load(paths.ConfigPath)
+	s.mu.Lock()
+	existing := s.accounts
+	s.accounts = map[string]*accountView{}
+	s.order = nil
 	if err != nil {
+		s.mu.Unlock()
 		s.emitAccounts()
 		return
 	}
-	s.mu.Lock()
 	for _, acc := range file.Account {
 		name := config.AsText(acc["username"])
 		if name == "" {
@@ -334,13 +339,24 @@ func (s *Service) preloadAccounts() {
 		if name == "" {
 			continue
 		}
-		view := s.account(name)
+		if _, ok := s.accounts[name]; ok {
+			continue
+		}
+		view := &accountView{Name: name, State: app.StateQueued}
+		if old, ok := existing[name]; ok {
+			view.State = old.State
+			view.Detail = old.Detail
+			view.Done = old.Done
+			view.Need = old.Need
+		}
 		if school := config.AsText(acc["tenant_name"]); school != "" {
 			view.School = school
 		}
 		if view.State == "" {
 			view.State = app.StateQueued
 		}
+		s.accounts[name] = view
+		s.order = append(s.order, name)
 	}
 	snapshot := s.snapshotLocked()
 	s.mu.Unlock()
@@ -419,13 +435,22 @@ func (s *Service) debugEnabled() bool {
 	return config.AsBool(config.Get(nil, file.Settings, "debug", false))
 }
 
-func (s *Service) start() {
+func (s *Service) start(selected []string) {
 	if s.session.Running() || s.stopping.Load() {
 		return
 	}
+	if len(selected) == 0 {
+		s.emit("toast", toastEvent{Level: "warning", Message: "请先在左侧勾选要运行的账号"})
+		return
+	}
+	// 保留完整账号列表，只重置运行状态；未勾选账号不会被执行。
 	s.mu.Lock()
-	s.accounts = map[string]*accountView{}
-	s.order = nil
+	for _, view := range s.accounts {
+		view.State = app.StateQueued
+		view.Detail = ""
+		view.Done = 0
+		view.Need = 0
+	}
 	s.summary = ""
 	s.mu.Unlock()
 	s.emitAccounts()
@@ -441,7 +466,14 @@ func (s *Service) start() {
 			Message: e.Message,
 		})
 	})
-	opts := app.RunOptions{CLI: s.cli, AllowPrompts: true, Prompter: s, Reporter: s, FileLogs: &debug}
+	opts := app.RunOptions{
+		CLI:              s.cli,
+		AllowPrompts:     true,
+		Prompter:         s,
+		Reporter:         s,
+		FileLogs:         &debug,
+		SelectedAccounts: selected,
+	}
 	if err := s.session.Start(opts); err != nil {
 		remove()
 		s.stopping.Store(false)
@@ -506,6 +538,23 @@ func asString(v any) string {
 		return ""
 	}
 	return fmt.Sprint(v)
+}
+
+func asStrings(v any) []string {
+	switch list := v.(type) {
+	case []string:
+		return list
+	case []any:
+		out := make([]string, 0, len(list))
+		for _, item := range list {
+			if s := asString(item); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 func openPath(path string) {

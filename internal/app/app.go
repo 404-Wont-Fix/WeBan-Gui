@@ -37,6 +37,8 @@ type RunOptions struct {
 	Reporter     Reporter
 	// FileLogs 为 nil 时按旧行为写入本地日志；GUI 默认关闭，仅调试模式开启。
 	FileLogs *bool
+	// SelectedAccounts 非空时只运行其中列出的账号（按用户名/用户 ID 匹配）。
+	SelectedAccounts []string
 }
 
 func (o RunOptions) canPrompt() bool {
@@ -317,6 +319,14 @@ func runPipeline(ctx context.Context, opts RunOptions, runTS string) error {
 		}
 	}
 	accounts = valid
+	if len(opts.SelectedAccounts) > 0 {
+		accounts = filterSelected(accounts, opts.SelectedAccounts)
+		if len(accounts) == 0 {
+			msg := "没有找到所选账号，请重新选择要运行的账号"
+			log.Error(msg)
+			return errors.New(msg)
+		}
+	}
 	log.Infof("共加载到 %d 个账号", len(accounts))
 
 	capURL, capToken, err = prepareCaptcha(cli, settings)
@@ -493,6 +503,26 @@ func filterValid(accounts []map[string]any) []map[string]any {
 	for _, a := range accounts {
 		if config.Valid(a) {
 			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// filterSelected 只保留用户勾选的账号，匹配用户名、用户 ID 或完整标签。
+func filterSelected(accounts []map[string]any, selected []string) []map[string]any {
+	want := make(map[string]bool, len(selected))
+	for _, name := range selected {
+		name = strings.TrimSpace(name)
+		if name != "" {
+			want[name] = true
+		}
+	}
+	out := make([]map[string]any, 0, len(accounts))
+	for _, acc := range accounts {
+		if want[accountLabel(acc)] ||
+			want[config.AsText(acc["username"])] ||
+			want[config.AsText(acc["user_id"])] {
+			out = append(out, acc)
 		}
 	}
 	return out

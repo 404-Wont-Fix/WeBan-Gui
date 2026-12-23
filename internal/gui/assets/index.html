@@ -229,6 +229,7 @@
           <span class="wizard-dot active"></span>
           <span class="wizard-dot"></span>
           <span class="wizard-dot"></span>
+          <span class="wizard-dot"></span>
         </div>
 
         <section class="wizard-step active" data-step="0">
@@ -280,7 +281,34 @@
             </label>
           </div>
           <label class="switch"><input type="checkbox" id="wz-random" /><span class="track"></span><span>题库外题目随机作答</span></label>
-          <label class="switch"><input type="checkbox" id="wz-ai" /><span class="track"></span><span>启用 AI 搜题</span></label>
+          <label class="switch"><input type="checkbox" id="wz-ai" /><span class="track"></span><span>启用 AI 搜题（默认关闭）</span></label>
+        </section>
+
+        <section class="wizard-step" data-step="3">
+          <div class="wizard-title">AI 搜题配置</div>
+          <div class="wizard-desc">你已开启 AI 搜题，请填写接口信息；也可以稍后在「设置 → AI」中修改。API Key 可留空，适用于本地或免鉴权接口。</div>
+          <div class="form-grid">
+            <label class="field">
+              <span>API 基础路径</span>
+              <input id="wz-ai-base-url" placeholder="https://..." />
+            </label>
+            <label class="field">
+              <span>模型名称</span>
+              <input id="wz-ai-model" placeholder="例如 gpt-4o-mini" />
+            </label>
+            <label class="field">
+              <span>API Key</span>
+              <input id="wz-ai-api-key" type="password" placeholder="可留空" />
+            </label>
+            <label class="field">
+              <span>超时时间（秒）</span>
+              <input id="wz-ai-timeout" type="number" min="0" />
+            </label>
+            <label class="field">
+              <span>失败重试次数</span>
+              <input id="wz-ai-max-retries" type="number" min="0" />
+            </label>
+          </div>
         </section>
 
         <div class="wizard-foot">

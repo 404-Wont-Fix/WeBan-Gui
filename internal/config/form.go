@@ -78,7 +78,7 @@ func FormFromFile(f File) Form {
 		CaptchaToken:        AsText(Get(nil, f.Settings, "captcha_token", "")),
 		JupiterFallback:     AsBool(Get(nil, f.Settings, "jupiter_fallback", false)),
 		AI: FormAI{
-			Enable:     AsBool(Get(nil, f.AI, "enable", true)),
+			Enable:     AsBool(Get(nil, f.AI, "enable", false)),
 			BaseURL:    AsText(Get(nil, f.AI, "base_url", "https://opencode.ai/zen/v1")),
 			APIKey:     AsText(Get(nil, f.AI, "api_key", "")),
 			Model:      AsText(Get(nil, f.AI, "model", "nemotron-3-ultra-free")),

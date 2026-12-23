@@ -2,6 +2,7 @@ import { Events, Window } from '/wails/runtime.js'
 
 const state = {
   accounts: [],
+  unselected: new Set(),
   running: false,
   stopping: false,
   filter: '',
@@ -44,7 +45,7 @@ function defaultForm() {
     captchaToken: '',
     jupiterFallback: false,
     ai: {
-      enable: true,
+      enable: false,
       baseUrl: 'https://opencode.ai/zen/v1',
       apiKey: '',
       model: 'nemotron-3-ultra-free',
@@ -109,9 +110,20 @@ function badgeClass(stateText) {
   }
 }
 
+function isAccountSelected(acc) {
+  return !state.unselected.has(acc.name)
+}
+
+function selectedAccounts() {
+  return state.accounts.filter(isAccountSelected).map((acc) => acc.name)
+}
+
 function renderAccounts() {
   const list = el('acc-list')
-  el('acc-count').textContent = String(state.accounts.length)
+  const selected = state.accounts.filter(isAccountSelected).length
+  el('acc-count').textContent = state.accounts.length
+    ? `${selected}/${state.accounts.length}`
+    : '0'
   list.innerHTML = ''
   if (state.accounts.length === 0) {
     const li = document.createElement('li')
@@ -126,6 +138,23 @@ function renderAccounts() {
     li.className = 'acc-item'
     const initial = (acc.name || '?').slice(0, 1).toUpperCase()
 
+    const check = document.createElement('input')
+    check.type = 'checkbox'
+    check.className = 'acc-check'
+    check.checked = isAccountSelected(acc)
+    check.disabled = state.running
+    check.title = check.checked ? '已勾选，点击取消' : '点击加入运行'
+    check.addEventListener('change', () => {
+      if (state.running) return
+      if (check.checked) {
+        state.unselected.delete(acc.name)
+      } else {
+        state.unselected.add(acc.name)
+      }
+      renderAccounts()
+      updateStartDisabled()
+    })
+
     const avatar = document.createElement('div')
     avatar.className = 'avatar'
     avatar.textContent = initial
@@ -137,14 +166,23 @@ function renderAccounts() {
     name.textContent = acc.name || '未知账号'
     const detail = document.createElement('div')
     detail.className = 'acc-detail'
-    detail.textContent = acc.need > 0 ? `进度 ${acc.done}/${acc.need}` : acc.detail || ''
+    if (!check.checked) {
+      detail.textContent = '未勾选，不参与运行'
+    } else {
+      detail.textContent = acc.need > 0 ? `进度 ${acc.done}/${acc.need}` : acc.detail || ''
+    }
     meta.append(name, detail)
 
     const badge = document.createElement('span')
-    badge.className = badgeClass(acc.state)
-    badge.textContent = acc.state || '排队'
+    if (check.checked) {
+      badge.className = badgeClass(acc.state)
+      badge.textContent = acc.state || '排队'
+    } else {
+      badge.className = 'badge'
+      badge.textContent = '未选'
+    }
 
-    li.append(avatar, meta, badge)
+    li.append(check, avatar, meta, badge)
     list.appendChild(li)
   }
   renderSummary()
@@ -218,7 +256,11 @@ function stopTicker() {
 }
 
 function updateStartDisabled() {
-  el('btn-start').disabled = state.running || state.stopping || !el('wizard').hidden
+  el('btn-start').disabled =
+    state.running ||
+    state.stopping ||
+    !el('wizard').hidden ||
+    selectedAccounts().length === 0
 }
 
 function renderRun(data) {
@@ -226,6 +268,9 @@ function renderRun(data) {
   state.running = !!data.running
   state.stopping = !!data.stopping
   state.lastError = data.error || ''
+  if (wasRunning !== state.running) {
+    renderAccounts()
+  }
   if (!wasRunning && state.running) {
     state.hasRun = true
     state.startedAt = Date.now()
@@ -369,7 +414,143 @@ async function answerPrompt(value) {
 
 function setVal(id, value) {
   const node = el(id)
-  if (node) node.value = value == null ? '' : String(value)
+  if (!node) return
+  node.value = value == null ? '' : String(value)
+  if (node.dataset.enhanced === '1') syncSelect(node)
+}
+
+function syncSelect(select) {
+  const wrap = select.closest('.select')
+  if (!wrap) return
+  const label = wrap.querySelector('.select-label')
+  const current = select.options[select.selectedIndex]
+  if (label) {
+    label.textContent = current ? current.textContent : select.value || ''
+  }
+  wrap.querySelectorAll('.select-option').forEach((item) => {
+    const on = item.dataset.value === select.value
+    item.classList.toggle('active', on)
+    item.setAttribute('aria-selected', on ? 'true' : 'false')
+  })
+}
+
+function closeSelect(wrap) {
+  if (!wrap) return
+  const menu = wrap.querySelector('.select-menu')
+  const trigger = wrap.querySelector('.select-trigger')
+  if (menu) menu.hidden = true
+  wrap.classList.remove('open')
+  if (trigger) trigger.setAttribute('aria-expanded', 'false')
+}
+
+function closeAllSelects() {
+  document.querySelectorAll('.select.open').forEach(closeSelect)
+}
+
+function openSelect(wrap) {
+  closeAllSelects()
+  const menu = wrap.querySelector('.select-menu')
+  const trigger = wrap.querySelector('.select-trigger')
+  if (!menu) return
+  menu.hidden = false
+  wrap.classList.add('open')
+  if (trigger) trigger.setAttribute('aria-expanded', 'true')
+  const active = menu.querySelector('.select-option.active') || menu.firstElementChild
+  if (active) active.focus()
+}
+
+// 把原生 select 包装成跟随主题的自定义下拉，原生 select 仅保留取值。
+function enhanceSelects() {
+  for (const select of document.querySelectorAll('select')) {
+    if (select.dataset.enhanced === '1') continue
+    select.dataset.enhanced = '1'
+
+    // 下拉触发按钮不适合放在 label 里，保留 .field 样式改成 div。
+    const fieldLabel = select.closest('label.field')
+    if (fieldLabel) {
+      const div = document.createElement('div')
+      div.className = fieldLabel.className
+      while (fieldLabel.firstChild) div.appendChild(fieldLabel.firstChild)
+      fieldLabel.replaceWith(div)
+    }
+
+    const wrap = document.createElement('div')
+    wrap.className = 'select'
+    select.parentNode.insertBefore(wrap, select)
+    wrap.appendChild(select)
+    select.classList.add('select-native')
+
+    const trigger = document.createElement('button')
+    trigger.type = 'button'
+    trigger.className = 'select-trigger'
+    trigger.setAttribute('aria-haspopup', 'listbox')
+    trigger.setAttribute('aria-expanded', 'false')
+
+    const label = document.createElement('span')
+    label.className = 'select-label'
+    const caret = document.createElement('span')
+    caret.className = 'select-caret'
+    caret.textContent = '▾'
+    trigger.append(label, caret)
+
+    const menu = document.createElement('div')
+    menu.className = 'select-menu'
+    menu.setAttribute('role', 'listbox')
+    menu.hidden = true
+
+    for (const opt of Array.from(select.options)) {
+      const item = document.createElement('button')
+      item.type = 'button'
+      item.className = 'select-option'
+      item.setAttribute('role', 'option')
+      item.dataset.value = opt.value
+      item.textContent = opt.textContent
+      item.addEventListener('click', (ev) => {
+        ev.stopPropagation()
+        select.value = opt.value
+        syncSelect(select)
+        closeSelect(wrap)
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+        select.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      menu.appendChild(item)
+    }
+
+    trigger.addEventListener('click', (ev) => {
+      ev.stopPropagation()
+      if (menu.hidden) {
+        openSelect(wrap)
+      } else {
+        closeSelect(wrap)
+      }
+    })
+    trigger.addEventListener('keydown', (ev) => {
+      if (ev.key === 'ArrowDown' || ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault()
+        openSelect(wrap)
+      }
+    })
+    menu.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return
+      ev.preventDefault()
+      const items = Array.from(menu.querySelectorAll('.select-option'))
+      const index = items.indexOf(document.activeElement)
+      const next =
+        ev.key === 'ArrowDown'
+          ? (index + 1 + items.length) % items.length
+          : (index - 1 + items.length) % items.length
+      items[next].focus()
+    })
+    select.addEventListener('change', () => syncSelect(select))
+
+    wrap.append(trigger, menu)
+    syncSelect(select)
+  }
+
+  document.addEventListener('click', () => closeAllSelects())
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') closeAllSelects()
+  })
 }
 
 function setCheck(id, value) {
@@ -469,7 +650,13 @@ function syncWizardFromForm(force) {
   setVal('wz-study-mode', f.studyMode)
   setVal('wz-exam-mode', f.examMode)
   setCheck('wz-random', f.randomAnswer)
-  setCheck('wz-ai', f.ai ? f.ai.enable : true)
+  const ai = f.ai || defaultForm().ai
+  setCheck('wz-ai', ai.enable)
+  setVal('wz-ai-base-url', ai.baseUrl)
+  setVal('wz-ai-api-key', ai.apiKey)
+  setVal('wz-ai-model', ai.model)
+  setVal('wz-ai-timeout', ai.timeout)
+  setVal('wz-ai-max-retries', ai.maxRetries)
 }
 
 function applyForm(form) {
@@ -592,7 +779,9 @@ function setWizardStep(step) {
     dot.classList.toggle('active', index <= step)
   })
   el('btn-wizard-prev').disabled = state.busy || step === 0
-  el('btn-wizard-next').textContent = step === 2 ? '完成' : '下一步'
+  const aiOn = el('wz-ai').checked
+  const last = step === 3 || (step === 2 && !aiOn)
+  el('btn-wizard-next').textContent = last ? '完成' : '下一步'
 }
 
 function openWizard() {
@@ -627,7 +816,15 @@ function wizardForm() {
     studyMode: el('wz-study-mode').value,
     examMode: el('wz-exam-mode').value,
     randomAnswer: el('wz-random').checked,
-    ai: { ...base.ai, enable: el('wz-ai').checked },
+    ai: {
+      ...base.ai,
+      enable: el('wz-ai').checked,
+      baseUrl: el('wz-ai-base-url').value.trim(),
+      apiKey: el('wz-ai-api-key').value.trim(),
+      model: el('wz-ai-model').value.trim(),
+      timeout: Number(el('wz-ai-timeout').value || 0),
+      maxRetries: Number(el('wz-ai-max-retries').value || 0),
+    },
   }
 }
 
@@ -637,6 +834,15 @@ function finishWizard() {
   if (!tenant || !username) {
     toast({ level: 'warning', message: '请填写学校全称和用户名' })
     return
+  }
+  if (el('wz-ai').checked) {
+    const baseUrl = el('wz-ai-base-url').value.trim()
+    const model = el('wz-ai-model').value.trim()
+    if (!baseUrl || !model) {
+      setWizardStep(3)
+      toast({ level: 'warning', message: '请填写 AI 接口地址和模型名称' })
+      return
+    }
   }
   state.saveTarget = 'wizard'
   requestSave(wizardForm())
@@ -651,7 +857,9 @@ function skipWizard() {
 /* ---------- 事件绑定 ---------- */
 
 function bindActions() {
-  el('btn-start').addEventListener('click', () => Events.Emit('ui:start'))
+  el('btn-start').addEventListener('click', () =>
+    Events.Emit('ui:start', { accounts: selectedAccounts() }),
+  )
   el('btn-stop').addEventListener('click', () => Events.Emit('ui:stop'))
   el('btn-logs').addEventListener('click', () => Events.Emit('ui:open-logs'))
 
@@ -675,13 +883,18 @@ function bindActions() {
     if (state.wizardStep > 0) setWizardStep(state.wizardStep - 1)
   })
   el('btn-wizard-next').addEventListener('click', () => {
-    if (state.wizardStep < 2) {
+    if (state.wizardStep === 2 && !el('wz-ai').checked) {
+      finishWizard()
+      return
+    }
+    if (state.wizardStep < 3) {
       setWizardStep(state.wizardStep + 1)
       return
     }
     finishWizard()
   })
   el('btn-wizard-skip').addEventListener('click', skipWizard)
+  el('wz-ai').addEventListener('change', () => setWizardStep(state.wizardStep))
   el('btn-wz-verify').addEventListener('click', () => {
     verifyTenant(el('wz-tenant').value, el('btn-wz-verify'), el('wz-tenant-check'))
   })
@@ -712,7 +925,12 @@ function bindActions() {
 function bindEvents() {
   Events.On('state:accounts', (e) => {
     state.accounts = Array.isArray(e.data) ? e.data : []
+    const names = new Set(state.accounts.map((acc) => acc.name))
+    for (const name of state.unselected) {
+      if (!names.has(name)) state.unselected.delete(name)
+    }
     renderAccounts()
+    updateStartDisabled()
   })
   Events.On('state:log', (e) => appendLog(e.data || {}))
   Events.On('state:run', (e) => renderRun(e.data || {}))
@@ -756,6 +974,7 @@ function bindEvents() {
 function boot() {
   initPlatform()
   initTheme()
+  enhanceSelects()
   bindActions()
   bindEvents()
   renderAccounts()
