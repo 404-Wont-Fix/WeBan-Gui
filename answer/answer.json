@@ -5149,6 +5149,23 @@
     ],
     "type": 1
   },
+  "下列关于社会心理学的交换性原则，说法正确的是：": {
+    "optionList": [
+      {
+        "content": "人际交往是双方根据自己的价值观进行选择的结果",
+        "isCorrect": 2
+      },
+      {
+        "content": "人们愿意靠近那些能彼此提供支持的人",
+        "isCorrect": 2
+      },
+      {
+        "content": "其他两个选项皆正确",
+        "isCorrect": 1
+      }
+    ],
+    "type": 1
+  },
   "下列关于终端安全，正确的说法是：": {
     "optionList": [
       {
@@ -6388,6 +6405,31 @@
       }
     ],
     "type": 1
+  },
+  "下列情形中，侵权人应当承担民事责任的有？": {
+    "optionList": [
+      {
+        "content": "参加足球比赛时，对方球员故意将受害人撞伤",
+        "isCorrect": 1
+      },
+      {
+        "content": "司机无偿搭乘他人，但司机酒驾导致乘客受伤",
+        "isCorrect": 1
+      },
+      {
+        "content": "高空坠物致害，已查清具体侵权人",
+        "isCorrect": 1
+      },
+      {
+        "content": "参加跑步比赛时，受害人因腿抽筋摔倒",
+        "isCorrect": 2
+      },
+      {
+        "content": "物业服务企业未采取安全措施，导致高空坠物致害",
+        "isCorrect": 1
+      }
+    ],
+    "type": 2
   },
   "下列情形中，可以确定为国家科学技术秘密的是：": {
     "optionList": [
@@ -8468,7 +8510,7 @@
         "isCorrect": 2
       }
     ],
-    "type": 1
+    "type": 2
   },
   "下面躲避雾霾的方式中错误的是：": {
     "optionList": [
@@ -16995,6 +17037,27 @@
       }
     ],
     "type": 2
+  },
+  "使用各类实验室防护装备时，我们应当？": {
+    "optionList": [
+      {
+        "content": "凭经验随意搭配穿戴",
+        "isCorrect": 2
+      },
+      {
+        "content": "仔细阅读操作手册，按要求组合穿戴",
+        "isCorrect": 1
+      },
+      {
+        "content": "等级越高的实验室，穿戴装备可以越简化",
+        "isCorrect": 2
+      },
+      {
+        "content": "白大褂可以替代所有高级防护装备",
+        "isCorrect": 2
+      }
+    ],
+    "type": 1
   },
   "使用头枕破窗时，可以选用的方式有？": {
     "optionList": [
@@ -35530,6 +35593,10 @@
       },
       {
         "content": "高辐射。",
+        "isCorrect": 1
+      },
+      {
+        "content": "病原微生物",
         "isCorrect": 1
       }
     ],
@@ -57413,6 +57480,27 @@
       },
       {
         "content": "飞沫、尘埃。",
+        "isCorrect": 2
+      }
+    ],
+    "type": 1
+  },
+  "穿戴、卸去实验室防护装备，应当在什么区域完成？": {
+    "optionList": [
+      {
+        "content": "主实验区",
+        "isCorrect": 2
+      },
+      {
+        "content": "实验室走廊",
+        "isCorrect": 2
+      },
+      {
+        "content": "缓冲区或远离主实验区的区域",
+        "isCorrect": 1
+      },
+      {
+        "content": "室外楼道",
         "isCorrect": 2
       }
     ],
