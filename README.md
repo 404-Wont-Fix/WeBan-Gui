@@ -171,7 +171,7 @@ git tag v4.0.8
 git push origin v4.0.8
 ```
 
-标签版本需与 `internal/version/version.go` 中的 `Current` 一致。
+标签版本需与 `internal/version/version.go` 中的 `Current` 一致。使用带注释的标签（`git tag -a v4.0.8 -m "更新说明"`）时，注释内容会写入 Release 的「本版更新」；轻量标签则显示默认文案。
 
 ## 致谢
 

@@ -162,22 +162,37 @@ jobs:
         run: |
           set -eu
           ver="${GITHUB_REF#refs/tags/v}"
+          # 「本版更新」优先取带注释标签（git tag -a）的说明；轻量标签回退到默认文案
+          git fetch --depth=1 origin "+refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}" 2>/dev/null || true
+          tag_msg="$(git for-each-ref "refs/tags/${GITHUB_REF_NAME}" --format='%(contents)' | sed -e 's/\r$//' -e 's/[[:space:]]*$//')"
+          update_items="$(printf '%s\n' "${tag_msg}" | sed '/^$/d' | sed 's/^/- /')"
+          if [ -z "${update_items}" ]; then
+            update_items="- 例行更新与问题修复"
+          fi
           cat > release.md <<EOF
           ## WeBan ${ver}
 
           桌面端整合版：Windows 单文件同时包含 GUI 与 TUI。
 
+          ### 本版更新
+
+          ${update_items}
+
           ### 下载
-          - \`WeBan-windows-amd64.exe\`：Windows 64 位，GUI + TUI
-          - \`WeBan-windows-arm64.exe\`：Windows ARM，GUI + TUI
-          - \`WeBan-linux-amd64\`：Linux 64 位，TUI
-          - \`WeBan-linux-arm64\`：Linux ARM，TUI
+
+          | 文件 | 说明 |
+          | --- | --- |
+          | \`WeBan-windows-amd64.exe\` | Windows 64 位，GUI + TUI |
+          | \`WeBan-windows-arm64.exe\` | Windows ARM，GUI + TUI |
+          | \`WeBan-linux-amd64\` | Linux 64 位，TUI |
+          | \`WeBan-linux-arm64\` | Linux ARM，TUI |
 
           ### 说明
+
           - Windows 双击进入图形界面，终端运行自动进入 TUI，也可用 \`--gui\` / \`--tui\` 指定。
           - 配置保存在程序目录的 \`config.toml\`，首次运行会启动配置向导。
-          - 产物默认使用 UPX 压缩，可能触发少数杀毒软件误报；可用 \`-NoPack\` 自行构建未压缩版本。
-          - 本项目基于 [hangone/WeBan](https://github.com/hangone/WeBan)，原项目文档见 README.upstream.md。
+          - UPX 压缩可能触发少数杀毒软件误报；可用 \`pwsh scripts/build-gui.ps1 -NoPack\` 自行构建未压缩版本。
+          - 本项目基于 [hangone/WeBan](https://github.com/hangone/WeBan)，原项目文档见 [README.upstream.md](README.upstream.md)。
           EOF
 
       - uses: actions/download-artifact@v8
