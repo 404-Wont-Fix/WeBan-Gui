@@ -167,8 +167,8 @@ GitHub Actions：
 发布示例：
 
 ```bash
-git tag v4.0.7
-git push origin v4.0.7
+git tag v4.0.8
+git push origin v4.0.8
 ```
 
 标签版本需与 `internal/version/version.go` 中的 `Current` 一致。
